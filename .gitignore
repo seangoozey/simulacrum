@@ -1,0 +1,6 @@
+/target/
+*.vhd
+*.vhdx
+*.raw
+*.img
+*.dmp
