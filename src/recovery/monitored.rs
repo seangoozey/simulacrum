@@ -12,10 +12,12 @@ pub struct MonitoredSource {
 
 impl MonitoredSource {
     pub fn new(mut source: impl Source + Send + 'static, deadline: Duration) -> io::Result<Self> {
+        let removed = source.removal_signal();
         let worker = Worker::new("recovery read", deadline, move |(offset, len)| {
             let mut buffer = vec![0; len];
             source.read(offset, &mut buffer).map(|()| buffer)
-        })?;
+        })?
+        .watch_removal(removed);
         Ok(Self { worker })
     }
 }

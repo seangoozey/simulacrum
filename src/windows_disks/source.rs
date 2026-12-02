@@ -1,4 +1,4 @@
-use super::{Disk, control, invalid, inventory, probe};
+use super::{Disk, control, invalid, inventory, notifications::DiskRemoval, probe};
 use crate::{
     deadline::Worker,
     recovery::{ReadFailure, Source},
@@ -26,6 +26,7 @@ const BUFFER_ALIGNMENT: usize = 64 * 1024;
 /// on the opened handle. A caller must still make sure the source is stable
 /// and use a deadline and journal when reading sectors.
 pub struct WindowsDiskSource {
+    removal: DiskRemoval,
     device: File,
     info: Disk,
     buffer: Vec<u8>,
@@ -86,6 +87,7 @@ impl WindowsDiskSource {
             ));
         }
         Ok(Self {
+            removal: DiskRemoval::register(&device)?,
             device,
             info,
             buffer: Vec::new(),
@@ -133,6 +135,10 @@ fn classify(error: io::Error) -> ReadFailure {
 }
 
 impl Source for WindowsDiskSource {
+    fn removal_signal(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        Some(self.removal.signal())
+    }
+
     fn read(&mut self, offset: u64, output: &mut [u8]) -> Result<(), ReadFailure> {
         let len = output.len() as u64;
         let sector = u64::from(self.info.sector_bytes);
@@ -170,6 +176,30 @@ impl Source for WindowsDiskSource {
 mod tests {
     use super::*;
     use crate::recovery::MonitoredSource;
+
+    #[test]
+    #[ignore = "requires a mounted read-only VHDX fixture on an isolated test host"]
+    fn mounted_source_observes_removal() {
+        use std::{sync::atomic::Ordering, thread, time::Instant};
+        let number = std::env::var("SIMULACRUM_TEST_VHDX_NUMBER")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        let source = WindowsDiskSource::open_read_only(number).unwrap();
+        assert_eq!(source.disk().bytes, 3 * 1024 * 1024);
+        source.check_offline_or_read_only().unwrap();
+        let signal = source.removal_signal().unwrap();
+        let ready = std::env::var_os("SIMULACRUM_TEST_REMOVAL_READY").unwrap();
+        std::fs::write(ready, b"ready").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while Instant::now() < deadline {
+            if signal.load(Ordering::Acquire) {
+                return;
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        panic!("no removal event for the opened VHDX handle");
+    }
 
     #[test]
     fn classifies_known_media_errors_and_disconnects_separately() {

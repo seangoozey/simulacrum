@@ -107,3 +107,7 @@ jobs:
           } finally {
             Dismount-DiskImage -ImagePath $source
           }
+      - name: Observe removal of an opened source
+        run: |
+          $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-archive/disk.vhdx'
+          ./tests/windows-source-removal.ps1 -ImagePath $image

@@ -1,4 +1,4 @@
-use super::{invalid, inventory, probe, source::disk_attributes};
+use super::{invalid, inventory, notifications::DiskRemoval, probe, source::disk_attributes};
 use crate::{
     deadline::Worker,
     transfer::{Geometry, RestoreTarget},
@@ -31,6 +31,7 @@ const MAX_TRANSFER: usize = 1024 * 1024;
 
 /// A destination bound to an explicitly selected offline disk.
 pub struct WindowsDiskTarget {
+    removal: DiskRemoval,
     file: File,
     geometry: Geometry,
     scratch: Vec<u8>,
@@ -99,6 +100,7 @@ impl WindowsDiskTarget {
         }
         require_offline_writable(&file)?;
         Ok(Self {
+            removal: DiskRemoval::register(&file)?,
             file,
             geometry,
             scratch: Vec::new(),
@@ -204,6 +206,10 @@ fn aligned_buffer(scratch: &mut Vec<u8>, len: usize) -> &mut [u8] {
 }
 
 impl RestoreTarget for WindowsDiskTarget {
+    fn removal_signal(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        Some(self.removal.signal())
+    }
+
     fn geometry(&self) -> Geometry {
         self.geometry
     }

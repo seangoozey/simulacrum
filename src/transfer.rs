@@ -20,6 +20,10 @@ pub trait RestoreTarget {
     fn write_exact_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()>;
     fn flush(&mut self) -> io::Result<()>;
     fn read_exact_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()>;
+
+    fn removal_signal(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        None
+    }
 }
 
 enum TargetRequest {
@@ -42,6 +46,7 @@ impl MonitoredTarget {
         deadline: Duration,
     ) -> io::Result<Self> {
         let geometry = target.geometry();
+        let removed = target.removal_signal();
         let worker = Worker::new("target I/O", deadline, move |request| match request {
             TargetRequest::Write(offset, bytes) => {
                 target.write_exact_at(offset, &bytes).map(|()| Vec::new())
@@ -51,7 +56,8 @@ impl MonitoredTarget {
                 let mut buffer = vec![0; len];
                 target.read_exact_at(offset, &mut buffer).map(|()| buffer)
             }
-        })?;
+        })?
+        .watch_removal(removed);
         Ok(Self { geometry, worker })
     }
 }

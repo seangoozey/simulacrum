@@ -35,6 +35,10 @@ pub enum ReadFailure {
 pub trait Source {
     /// Success means the entire buffer is valid. Failed reads may change the buffer.
     fn read(&mut self, offset: u64, buffer: &mut [u8]) -> Result<(), ReadFailure>;
+
+    fn removal_signal(&self) -> Option<std::sync::Arc<std::sync::atomic::AtomicBool>> {
+        None
+    }
 }
 
 #[derive(Clone, Copy)]

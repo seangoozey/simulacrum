@@ -123,6 +123,9 @@ The watcher uses Windows Plug and Play notifications for arrival and removal.
 Windows CI attaches and detaches a read-only VHDX to exercise these
 notifications. An event queue overflow signals that the inventory needs to
 be refreshed.
+Active Windows reads and writes watch the selected device handle for removal
+and ask Windows to cancel pending I/O when it disappears. Recovery leaves an
+uncommitted range in the journal for operator review on the next run.
 
 ## Experimental Windows source recovery
 
