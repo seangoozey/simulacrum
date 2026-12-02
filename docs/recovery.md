@@ -86,6 +86,8 @@ Test abrupt shutdown and reboot in a disposable Windows VM. Interrupt at
 read submission, during output writes, and before and during checkpoint
 commit. Verify that torn checkpoints are rejected, previously committed
 ranges remain usable, and suspect reads are deferred after restart.
+The [Windows power-off procedure](windows-powercut.md) documents a reusable
+file-backed fixture. CI runs the same boundaries with process termination.
 
 References for implementation include the
 [GNU ddrescue recovery algorithm](https://www.gnu.org/software/ddrescue/manual/ddrescue_manual.html)

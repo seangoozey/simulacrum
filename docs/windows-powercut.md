@@ -1,0 +1,48 @@
+# Test an abrupt Windows VM shutdown
+
+Use a disposable Windows 10 or 11 VM with the current repository and the
+Rust toolchain. Use regular files inside the VM on persistent local storage.
+The fixture never opens physical disk devices or requests a system shutdown.
+Turn off the test VM from its hypervisor while leaving the host running.
+
+Inside the guest, select one boundary and an unused output directory. The
+directory must still exist after the VM reboots.
+
+```powershell
+$env:SIMULACRUM_POWERCUT_CASE = 'commit-torn'
+$env:SIMULACRUM_POWERCUT_ROOT = 'C:\simulacrum-powercut-commit-torn'
+$env:SIMULACRUM_POWERCUT_PHASE = 'prepare'
+cargo test --locked --lib recovery::journal::powercut::vm_powercut_fixture -- --ignored --exact --nocapture
+```
+
+Wait for the guest to print `READY`. From the hypervisor, force off the guest
+without a guest shutdown or saved state. Start the same guest and reconnect
+to the same repository and test data. Restore the case and path environment
+variables and run the verify phase:
+
+```powershell
+$env:SIMULACRUM_POWERCUT_CASE = 'commit-torn'
+$env:SIMULACRUM_POWERCUT_ROOT = 'C:\simulacrum-powercut-commit-torn'
+$env:SIMULACRUM_POWERCUT_PHASE = 'verify'
+cargo test --locked --lib recovery::journal::powercut::vm_powercut_fixture -- --ignored --exact --nocapture
+```
+
+Use a fresh output directory for each case:
+
+| Case | Prepared state when the guest is powered off |
+| --- | --- |
+| `read-armed` | The next read is registered in the durable journal |
+| `payload-partial` | Half the payload is on disk and no checkpoint is committed |
+| `payload-flushed` | The whole payload is flushed and no checkpoint is committed |
+| `commit-torn` | The payload is flushed and the journal has a truncated commit record |
+| `commit-complete` | The payload and its checkpoint are committed |
+
+Verification checks that the earlier checkpoint is usable, that uncommitted
+data remains missing even when bytes are present, and that the next pass
+defers the interrupted range. It then explicitly retries the range and
+checks that every output byte matches.
+
+The automated test kills and reopens a process at all five boundaries. That
+test does not simulate loss of the guest kernel or storage caches. Record the
+guest Windows build, hypervisor, virtual storage cache settings, and outcome
+for each forced power-off separately.

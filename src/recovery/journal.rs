@@ -8,6 +8,9 @@ use std::{
     path::Path,
 };
 
+#[cfg(test)]
+mod powercut;
+
 const MAGIC_V1: &[u8; 8] = b"SIMRES01";
 const MAGIC: &[u8; 8] = b"SIMRES02";
 const HEADER_V1: usize = 80;
@@ -32,6 +35,17 @@ fn digest(data: &[u8]) -> [u8; 32] {
 
 fn read_u64(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes.try_into().expect("fixed-width field"))
+}
+
+fn encode_record(kind: u8, range: Range, data_hash: [u8; 32]) -> [u8; RECORD] {
+    let mut record = [0; RECORD];
+    record[0] = kind;
+    record[1..9].copy_from_slice(&range.offset.to_le_bytes());
+    record[9..17].copy_from_slice(&range.len.to_le_bytes());
+    record[17..49].copy_from_slice(&data_hash);
+    let checksum = digest(&record[..49]);
+    record[49..].copy_from_slice(&checksum);
+    record
 }
 
 struct Header {
@@ -534,13 +548,7 @@ impl<T: RecoveryOutput> JournalJob<T> {
                 "reopen the recovery job after a journal write failure",
             ));
         }
-        let mut record = [0; RECORD];
-        record[0] = kind;
-        record[1..9].copy_from_slice(&range.offset.to_le_bytes());
-        record[9..17].copy_from_slice(&range.len.to_le_bytes());
-        record[17..49].copy_from_slice(&data_hash);
-        let checksum = digest(&record[..49]);
-        record[49..].copy_from_slice(&checksum);
+        let record = encode_record(kind, range, data_hash);
         let result = self
             .journal
             .write_all(&record)
