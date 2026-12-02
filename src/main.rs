@@ -1,10 +1,12 @@
+#[cfg(windows)]
+mod disk_recovery;
 mod file_recovery;
 
 use std::{env, io, path::Path, process::ExitCode, time::Duration};
 
 use virtdisk::{Image, ImageFormat, compare_images, convert_image};
 
-const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum disks (Windows)\n  simulacrum watch-disks <seconds> (Windows)";
+const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum disks [--identity] (Windows)\n  simulacrum watch-disks <seconds> (Windows)\n  simulacrum recover-disk <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum recover-disk-retry <disk-number> <fingerprint> <job-directory> [seconds] (Windows)";
 
 fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     match command {
@@ -86,57 +88,31 @@ fn main() -> ExitCode {
         };
     }
     #[cfg(windows)]
-    if args.len() == 1 && args[0] == "disks" {
-        return match simulacrum::windows_disks::inventory() {
-            Ok(inventory) => {
-                for disk in inventory.disks {
-                    let model = disk.model.as_deref().unwrap_or("unknown model");
-                    let identity = disk.fingerprint.map_or("unavailable", |_| "reported");
-                    println!(
-                        "Disk {}: {model:?}, {} bytes, {}-byte sectors, bus {}, identity {identity}",
-                        disk.number, disk.bytes, disk.sector_bytes, disk.bus_type
-                    );
-                }
-                for error in &inventory.unavailable {
-                    eprintln!("Disk metadata unavailable: {error}");
-                }
-                if inventory.unavailable.is_empty() {
-                    ExitCode::SUCCESS
-                } else {
-                    ExitCode::from(3)
-                }
+    if let [command, rest @ ..] = args.as_slice()
+        && let Some(command) = command.to_str()
+    {
+        match (command, rest) {
+            ("disks", []) => return recovery_exit(command, disk_recovery::print_inventory(false)),
+            ("disks", [option]) if option == "--identity" => {
+                return recovery_exit(command, disk_recovery::print_inventory(true));
             }
-            Err(error) => {
-                eprintln!("simulacrum disks: {error}");
-                ExitCode::FAILURE
+            ("recover-disk" | "recover-disk-retry", _) => {
+                return disk_recovery::command(command, rest);
             }
-        };
+            _ => {}
+        }
     }
     if let [command, source, directory, rest @ ..] = args.as_slice()
         && let Some(command @ ("recover" | "recover-retry")) = command.to_str()
     {
-        let seconds = match rest {
-            [] => Some(300),
-            [seconds] => seconds.to_str().and_then(|value| value.parse::<u64>().ok()),
-            _ => None,
-        };
-        let Some(seconds) = seconds.filter(|&seconds| seconds > 0) else {
+        let Some(duration) = recovery_duration(rest) else {
             eprintln!("Recovery time must be a positive integer number of seconds.");
             return ExitCode::from(2);
         };
-        return match file_recovery::run(
+        return recovery_exit(
             command,
-            Path::new(source),
-            Path::new(directory),
-            Duration::from_secs(seconds),
-        ) {
-            Ok(true) => ExitCode::SUCCESS,
-            Ok(false) => ExitCode::from(3),
-            Err(error) => {
-                eprintln!("simulacrum {command}: {error}");
-                ExitCode::FAILURE
-            }
-        };
+            file_recovery::run(command, Path::new(source), Path::new(directory), duration),
+        );
     }
     let [command, source, destination] = args.as_slice() else {
         eprintln!("{USAGE}");
@@ -148,6 +124,27 @@ fn main() -> ExitCode {
     };
     match run(command, Path::new(source), Path::new(destination)) {
         Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("simulacrum {command}: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn recovery_duration(args: &[std::ffi::OsString]) -> Option<Duration> {
+    match args {
+        [] => Some(300),
+        [seconds] => seconds.to_str().and_then(|value| value.parse::<u64>().ok()),
+        _ => None,
+    }
+    .filter(|&seconds| seconds > 0)
+    .map(Duration::from_secs)
+}
+
+fn recovery_exit(command: &str, result: io::Result<bool>) -> ExitCode {
+    match result {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(3),
         Err(error) => {
             eprintln!("simulacrum {command}: {error}");
             ExitCode::FAILURE

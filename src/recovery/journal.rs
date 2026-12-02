@@ -45,6 +45,16 @@ impl FileJob {
     /// The job directory must reside on healthy storage and belong to this job.
     /// Identity is supplied by the source adapter and must be stable on resume.
     pub fn open(directory: &Path, size: u64, identity: [u8; 32]) -> io::Result<Self> {
+        Self::open_checked(directory, size, identity, |_| Ok(()))
+    }
+
+    /// Check each opened handle before initialization, replay, or payload writes.
+    pub fn open_checked(
+        directory: &Path,
+        size: u64,
+        identity: [u8; 32],
+        check: impl Fn(&File) -> io::Result<()>,
+    ) -> io::Result<Self> {
         if size == 0 {
             return Err(invalid("empty recovery source"));
         }
@@ -68,8 +78,10 @@ impl FileJob {
                 .open(path)
         };
         let journal = open("ranges.log")?;
+        check(&journal)?;
         journal.try_lock().map_err(io::Error::from)?;
         let output = open("recovered.raw")?;
+        check(&output)?;
         output.try_lock().map_err(io::Error::from)?;
         let mut job = Self {
             journal,

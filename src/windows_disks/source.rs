@@ -1,8 +1,9 @@
-use super::{Disk, inventory, probe};
+use super::{Disk, control, invalid, inventory, probe};
 use crate::recovery::{ReadFailure, Source};
 use std::{
     fs::{File, OpenOptions},
     io,
+    mem::{offset_of, size_of},
     os::windows::fs::{FileExt, OpenOptionsExt},
     sync::mpsc,
     thread,
@@ -11,6 +12,10 @@ use std::{
 use windows_sys::Win32::{
     Foundation::{ERROR_CRC, ERROR_READ_FAULT, ERROR_SECTOR_NOT_FOUND},
     Storage::FileSystem::{FILE_FLAG_NO_BUFFERING, FILE_SHARE_READ, FILE_SHARE_WRITE},
+    System::Ioctl::{
+        DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY, GET_DISK_ATTRIBUTES,
+        IOCTL_DISK_GET_DISK_ATTRIBUTES,
+    },
 };
 
 const MAX_READ: usize = 64 * 1024 * 1024;
@@ -65,6 +70,7 @@ impl WindowsDiskSource {
                 "disk identity changed while opening",
             ));
         }
+        source.check_offline_or_read_only()?;
         Ok(source)
     }
 
@@ -90,6 +96,27 @@ impl WindowsDiskSource {
 
     pub fn disk(&self) -> &Disk {
         &self.info
+    }
+
+    fn check_offline_or_read_only(&self) -> io::Result<()> {
+        let mut attributes = [0; size_of::<GET_DISK_ATTRIBUTES>()];
+        let count = control(
+            &self.device,
+            IOCTL_DISK_GET_DISK_ATTRIBUTES,
+            &[],
+            &mut attributes,
+        )?;
+        let start = offset_of!(GET_DISK_ATTRIBUTES, Attributes);
+        let raw = attributes[..count]
+            .get(start..start + 8)
+            .ok_or_else(|| invalid("short disk attributes response"))?;
+        let flags = u64::from_le_bytes(raw.try_into().expect("eight-byte attributes"));
+        if flags & (DISK_ATTRIBUTE_OFFLINE | DISK_ATTRIBUTE_READ_ONLY) == 0 {
+            return Err(invalid(
+                "source disk must be offline or read-only in Windows",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -159,6 +186,8 @@ mod tests {
     #[test]
     #[ignore = "requires a mounted read-only VHDX fixture on an isolated test host"]
     fn read_externally_mounted_fixture() {
+        use crate::recovery::{FileJob, Limits, Stop, recover};
+        use crate::windows_disks::RecoveryLocation;
         let number = std::env::var("SIMULACRUM_TEST_VHDX_NUMBER")
             .unwrap()
             .parse::<u32>()
@@ -167,9 +196,34 @@ mod tests {
         let source = WindowsDiskSource::open_read_only(number).unwrap();
         assert_eq!(source.disk().bytes, fixture.len() as u64);
         assert_eq!(source.disk().sector_bytes, 512);
+        source.check_offline_or_read_only().unwrap();
+        let identity = source.disk().fingerprint;
+        let source = match identity {
+            Some(identity) => {
+                WindowsDiskSource::open(number, identity, Duration::from_secs(10)).unwrap()
+            }
+            None => source, // The test runner independently selected its own disposable VHDX.
+        };
+        let identity = identity.unwrap_or([0; 32]);
+        let scratch = tempfile::tempdir().unwrap();
+        let directory = scratch.path().join("job");
+        let location = RecoveryLocation::check(&directory, number).unwrap();
+        let mut job = FileJob::open_checked(
+            location.job_path(),
+            fixture.len() as u64,
+            identity,
+            |file| location.check_opened_file(file),
+        )
+        .unwrap();
         let mut source = MonitoredSource::new(source, Duration::from_secs(5)).unwrap();
-        let mut actual = vec![0; fixture.len()];
-        source.read(0, &mut actual).unwrap();
+        assert_eq!(
+            recover(&mut job, &mut source, Limits::default())
+                .unwrap()
+                .stop,
+            Stop::Complete
+        );
+        drop(job);
+        let actual = std::fs::read(directory.join("recovered.raw")).unwrap();
         assert!(actual == fixture.as_slice());
     }
 }

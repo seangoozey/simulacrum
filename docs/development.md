@@ -49,7 +49,7 @@ regular files and requires an output filesystem that supports hard links, such
 as NTFS. Keep input files unchanged during conversion. Each conversion verifies
 the logical bytes before publishing its output and refuses to replace an
 existing file. The prototype writes standalone dynamic VHDX with 512-byte
-logical sectors. It has no physical disk or partition editing commands.
+logical sectors. These commands do not edit partitions.
 
 ```powershell
 cargo run --locked -- image tests/fixtures/bench-fat12.raw bench.vhdx
@@ -116,16 +116,37 @@ logical sector sizes, and models. It requests device metadata without reading
 sectors. Disk numbers are temporary. A reported descriptor fingerprint is
 advisory, and duplicate or missing identifying metadata is flagged. An
 incomplete metadata scan returns exit code 3 and prints the devices it could
-query. Recovery still takes raw files as its source.
+query.
 
 The watcher uses Windows Plug and Play notifications for arrival and removal.
 Windows CI attaches and detaches a read-only VHDX to exercise these
 notifications. An event queue overflow signals that the inventory needs to
 be refreshed.
 
-The experimental Windows source adapter opens a disk with read access only,
-rechecks its fingerprint on the opened handle, and uses aligned unbuffered
-reads. The test runner compares sectors from a disposable read-only VHDX mount
-with the original raw fixture. The adapter is not connected to a physical
-recovery CLI yet. Descriptor fingerprints are provisional and devices that
-present ambiguous metadata need stronger identity checks.
+## Experimental Windows source recovery
+
+Use an elevated terminal and confirm the source is offline or read-only in
+Windows. List disk metadata with `disks --identity`, identify the correct disk,
+and copy its full fingerprint. Select a new job directory on separate healthy
+local storage. For example:
+
+```powershell
+cargo run --locked -- recover-disk <disk-number> <fingerprint> D:\bench-job 300
+```
+
+The adapter rechecks the fingerprint on the read-only handle and uses aligned
+unbuffered reads. The journal and raw output must reside on one extent on a
+different directly attached disk. The command rejects incomplete source
+identity checks, duplicate fingerprints among connected disks, unverifiable
+destinations, and job-file aliases. Descriptor fingerprints are provisional,
+especially with bridges that report their own serial number. Verify the
+physical drive before starting or resuming, and use a hardware write blocker
+if the drive must remain immutable even if Windows configuration changes.
+
+After a disconnect or restart, list disks again and verify the identity. Use
+the current disk number, the original fingerprint, and the same job directory.
+Use `recover-disk-retry` only when you want to retry a range that was in flight
+during an interruption. The tool leaves output as a raw working file with
+the associated journal. The Windows CI fixture is a disposable virtual disk.
+Bench testing on failing drives, hardware disconnects during reads, and
+whole-system reboot testing are still outstanding.

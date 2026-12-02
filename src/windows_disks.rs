@@ -1,7 +1,9 @@
 //! Read-only inventory using Configuration Manager and storage metadata.
 
+mod location;
 mod notifications;
 mod source;
+pub use location::RecoveryLocation;
 pub use notifications::{DiskEvent, DiskEvents};
 pub use source::WindowsDiskSource;
 

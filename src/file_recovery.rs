@@ -46,11 +46,21 @@ pub fn run(
     let mut identity = Sha256::new();
     io::copy(&mut file, &mut identity)?;
     let mut job = FileJob::open(directory, size, identity.finalize().into())?;
-    if command == "recover-retry" {
+    execute(&mut job, RawFile(file), limits, command == "recover-retry")
+}
+
+pub fn execute(
+    job: &mut FileJob,
+    source: impl Source + Send + 'static,
+    limits: Limits,
+    retry: bool,
+) -> io::Result<bool> {
+    let size = job.size();
+    if retry {
         job.retry_interrupted()?;
     }
-    let mut source = MonitoredSource::new(RawFile(file), Duration::from_secs(5).min(max_elapsed))?;
-    let report = recover(&mut job, &mut source, limits)?;
+    let mut source = MonitoredSource::new(source, Duration::from_secs(5).min(limits.max_elapsed))?;
+    let report = recover(job, &mut source, limits)?;
     println!(
         "Recovered {} of {size} bytes ({:?}).",
         report.recovered_bytes, report.stop
