@@ -1,7 +1,8 @@
 # Simulacrum development roadmap
 
-The critical path is recoverable physical-disk imaging. Build and verify
-the read path before enabling physical writes.
+The critical path is recoverable physical-disk imaging. The Windows CLI
+preview now covers image, restore, healthy-disk cloning, and resumable
+cloning. Real-drive and whole-system crash tests remain the release gates.
 
 | Stage | Deliverable | Evidence before proceeding |
 | --- | --- | --- |
@@ -13,11 +14,24 @@ the read path before enabling physical writes.
 | Recovery archives | Export complete and partial jobs with documented recovery metadata | Independent mounting and restoration; gaps are explicit and their offsets survive export; old archives still restore |
 | Restore and clone | Explicit physical target selection and verification | Tests on disposable drives for target identity, wrong-device protection, partial writes, disconnects, and end-to-end bootability |
 
-The next work sequence is native discovery, binding a read-only handle to its
-device identity, and testing the adapter against a disposable virtual disk.
-Keep raw physical writes out of the test path until a specific target is
-authorized. When hardware or reboot testing is unavailable, advance the
-simulation and CI coverage and record which behavior still needs a bench test.
+Current Windows CI attaches and removes disposable VHDX disks, reads a
+mounted source, and restores and clones to offline virtual targets. It also
+mounts an exported VHDX independently of Simulacrum. Fixture and process
+tests cover torn checkpoints, timeouts, interrupted reads, and output
+verification. These tests cover Windows integration and simulated failures.
+
+Next bench checks, in order:
+
+1. Run the [power-off test matrix](windows-powercut.md) in a disposable Windows
+   VM and record the storage cache configuration and results.
+2. Verify active reads, removal, reconnect, and resume on a disposable drive
+   using the intended USB and SATA adapters. Include an unstable source and a
+   second drive with the same capacity.
+3. Verify restore and clone on specifically authorized disposable drives.
+   Include 512-byte and 4 KiB logical sectors, both GPT and MBR, and boot the
+   restored disk with the original disconnected.
+4. Use those results to tune timeouts, retry budgets, and checkpoint size.
+   Measure throughput on a healthy drive and useful recovery on damaged regions.
 
 After recovery and target validation are reliable, evaluate allocation-aware
 copying, smaller-target migration, compression, and the repair-bench GUI

@@ -1,6 +1,7 @@
 #[cfg(windows)]
 mod disk_recovery;
 mod file_recovery;
+mod progress;
 
 use std::{env, io, path::Path, process::ExitCode, time::Duration};
 

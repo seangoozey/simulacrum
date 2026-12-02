@@ -566,3 +566,48 @@ fn one_retry_per_run_still_reaches_later_sectors_and_refines_coarse_failures() {
     }
     panic!("small retry budgets never reached the recoverable sector");
 }
+
+#[test]
+fn progress_callback_can_pause_at_a_checkpoint_and_resume_cleanly() {
+    use simulacrum::recovery::{RecoveryPhase, recover_with_progress};
+    use std::ops::ControlFlow;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let mut disk = Disk::new(16);
+    let size = disk.bytes.len() as u64;
+    let mut updates = Vec::new();
+    {
+        let mut job = FileJob::open(&directory, size, [7; 32]).unwrap();
+        let report = recover_with_progress(&mut job, &mut disk, limits(), |progress| {
+            updates.push((
+                progress.phase,
+                progress.next_offset,
+                progress.recovered_bytes,
+            ));
+            if progress.recovered_bytes >= 2048 {
+                ControlFlow::Break(())
+            } else {
+                ControlFlow::Continue(())
+            }
+        })
+        .unwrap();
+        assert_eq!(report.stop, Stop::Cancelled);
+        assert_eq!(report.recovered_bytes, 2048);
+        assert!(report.suspect.is_empty());
+        assert_eq!(
+            updates,
+            [
+                (RecoveryPhase::Sweep, 0, 0),
+                (RecoveryPhase::Sweep, 2048, 2048)
+            ]
+        );
+    }
+    disk.attempts.clear();
+    let mut job = FileJob::open(&directory, size, [7; 32]).unwrap();
+    assert_eq!(
+        recover(&mut job, &mut disk, limits()).unwrap().stop,
+        Stop::Complete
+    );
+    assert_eq!(disk.attempts[0].start, 2048);
+}

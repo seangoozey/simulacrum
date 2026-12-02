@@ -1,6 +1,7 @@
 use sha2::{Digest, Sha256};
 use simulacrum::recovery::{
-    FileJob, Limits, MonitoredSource, ReadFailure, Report, Source, Stop, recover,
+    FileJob, JournalJob, Limits, MonitoredSource, ReadFailure, RecoveryOutput, Report, Source,
+    Stop, recover_with_progress,
 };
 use std::{
     fs::{self, File},
@@ -62,8 +63,17 @@ pub fn execute(
         job.retry_interrupted()?;
     }
     let mut source = MonitoredSource::new(source, Duration::from_secs(5).min(limits.max_elapsed))?;
-    let report = recover(job, &mut source, limits)?;
+    let report = run_with_progress(job, &mut source, limits)?;
     Ok(print_report(size, &report))
+}
+
+pub fn run_with_progress(
+    job: &mut JournalJob<impl RecoveryOutput>,
+    source: &mut impl Source,
+    limits: Limits,
+) -> io::Result<Report> {
+    let mut console = ConsoleProgress::new();
+    recover_with_progress(job, source, limits, |progress| console.observe(progress))
 }
 
 pub fn status(directory: &Path) -> io::Result<bool> {
@@ -100,3 +110,4 @@ pub fn print_report(size: u64, report: &Report) -> bool {
     }
     report.stop == Stop::Complete
 }
+use crate::progress::ConsoleProgress;

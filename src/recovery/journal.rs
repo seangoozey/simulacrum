@@ -178,6 +178,7 @@ pub struct JournalJob<T: RecoveryOutput> {
     output: T,
     size: u64,
     expected_sector: Option<u64>,
+    saved_bytes: u64,
     saved: BTreeMap<u64, Range>,
     suspect: BTreeMap<u64, Range>,
     deferred: BTreeMap<u64, Range>,
@@ -357,6 +358,7 @@ impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
         self.journal.seek(SeekFrom::Start(0))?;
         Header::read(&mut self.journal)?;
         self.saved.clear();
+        self.saved_bytes = 0;
         self.suspect.clear();
         self.deferred.clear();
         self.unreadable.clear();
@@ -380,6 +382,7 @@ impl<T: RecoveryOutput> JournalJob<T> {
             output,
             size,
             expected_sector,
+            saved_bytes: 0,
             saved: BTreeMap::new(),
             suspect: BTreeMap::new(),
             deferred: BTreeMap::new(),
@@ -393,6 +396,10 @@ impl<T: RecoveryOutput> JournalJob<T> {
 
     pub fn size(&self) -> u64 {
         self.size
+    }
+
+    pub fn saved_bytes(&self) -> u64 {
+        self.saved_bytes
     }
 
     pub(super) fn aligned_to(&self, sector: u64) -> bool {
@@ -447,6 +454,7 @@ impl<T: RecoveryOutput> JournalJob<T> {
             self.unreadable.remove(&offset);
         }
         self.saved.insert(range.offset, range);
+        self.saved_bytes += range.len;
         self.pending = None;
     }
 
@@ -667,14 +675,13 @@ impl<T: RecoveryOutput> JournalJob<T> {
 
     pub(super) fn report(&self, stop: Stop) -> Report {
         let missing = gaps(self.size, self.saved.values().copied());
-        let recovered_bytes = self.size - missing.iter().map(|range| range.len).sum::<u64>();
         Report {
             stop: if missing.is_empty() {
                 Stop::Complete
             } else {
                 stop
             },
-            recovered_bytes,
+            recovered_bytes: self.saved_bytes,
             missing,
             unreadable: self.unreadable.values().copied().collect(),
             suspect: self.suspect.values().copied().chain(self.pending).collect(),

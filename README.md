@@ -27,9 +27,9 @@ Compressed packaging must preserve an independently documented recovery path.
 
 ## Development
 
-The first prototype converts between raw disk files and standalone dynamic VHDX.
-It also exercises resumable recovery with a raw working image and range journal.
-Recovery jobs can be exported with a [documented recovery report](docs/recovery-archive.md).
+The Windows CLI preview provides disk inventory, hot-swap detection, resumable
+imaging and cloning, verified archive export, and guarded disk restore.
+Recovery archives include a [documented recovery report](docs/recovery-archive.md).
 See [development setup and CLI examples](docs/development.md).
 The [roadmap](docs/roadmap.md) gives the implementation order and acceptance checks.
 

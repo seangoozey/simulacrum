@@ -1,7 +1,7 @@
 use crate::{file_recovery, recovery_duration, recovery_exit};
 use simulacrum::{
     archive::Archive,
-    recovery::{FileJob, Limits, MonitoredSource, Stop, TargetJob, recover},
+    recovery::{FileJob, Limits, MonitoredSource, Stop, TargetJob},
     transfer::{Geometry, MonitoredTarget, copy_direct},
     windows_disks::{RecoveryLocation, WindowsDiskSource, WindowsDiskTarget, inventory},
 };
@@ -174,7 +174,7 @@ fn clone(
             sector_bytes: u64::from(geometry.sector_bytes),
             ..Limits::default()
         };
-        let report = recover(&mut job, &mut source, limits)?;
+        let report = file_recovery::run_with_progress(&mut job, &mut source, limits)?;
         if report.stop == Stop::Complete {
             job.verify_target()?;
         } else {

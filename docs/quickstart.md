@@ -17,6 +17,8 @@ includes a synthetic file fixture. This walkthrough uses ordinary files.
 The last command should print `True`. Use an NTFS volume and fresh output
 paths for another walkthrough. Keep an exported image with its
 [recovery report](recovery-archive.md).
+During a recovery job, Ctrl+C in a Windows console requests a pause at the
+next checkpoint boundary. Run the same recovery command again to resume.
 
 Physical-disk commands are experimental. Start with read-only inventory
 using `disks` or `watch-disks 60`. Use a disposable bench setup when

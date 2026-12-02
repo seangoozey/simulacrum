@@ -7,6 +7,7 @@ mod snapshot;
 use std::{
     collections::VecDeque,
     io,
+    ops::ControlFlow,
     time::{Duration, Instant},
 };
 
@@ -71,7 +72,51 @@ pub enum Stop {
     Complete,
     Incomplete,
     TimeLimit,
+    Cancelled,
     Unavailable(io::ErrorKind),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RecoveryPhase {
+    Sweep,
+    Refine,
+    RetryKnown,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Progress {
+    pub phase: RecoveryPhase,
+    pub next_offset: u64,
+    pub recovered_bytes: u64,
+    pub total_bytes: u64,
+    pub elapsed: Duration,
+}
+
+struct RecoveryClock {
+    start: Instant,
+    last_progress: Instant,
+}
+
+impl RecoveryClock {
+    fn elapsed(&self, limits: Limits) -> bool {
+        self.start.elapsed() >= limits.max_elapsed
+            || self.last_progress.elapsed() >= limits.max_without_progress
+    }
+
+    fn progress(
+        &self,
+        job: &JournalJob<impl RecoveryOutput>,
+        phase: RecoveryPhase,
+        offset: u64,
+    ) -> Progress {
+        Progress {
+            phase,
+            next_offset: offset,
+            recovered_bytes: job.saved_bytes(),
+            total_bytes: job.size(),
+            elapsed: self.start.elapsed(),
+        }
+    }
 }
 
 /// Recovered and unconfirmed ranges. Suspect ranges are excluded from this run
@@ -151,12 +196,21 @@ pub fn recover(
     source: &mut impl Source,
     limits: Limits,
 ) -> io::Result<Report> {
+    recover_with_progress(job, source, limits, |_| ControlFlow::Continue(()))
+}
+
+/// Observe each attempt before it touches the source. Returning Break pauses
+/// the job without leaving an in-flight record for that attempt.
+pub fn recover_with_progress(
+    job: &mut JournalJob<impl RecoveryOutput>,
+    source: &mut impl Source,
+    limits: Limits,
+    mut observe: impl FnMut(Progress) -> ControlFlow<()>,
+) -> io::Result<Report> {
     let Limits {
         sector_bytes,
         block_bytes,
         max_skip_bytes,
-        max_elapsed,
-        max_without_progress,
         ..
     } = limits;
     if sector_bytes == 0
@@ -174,7 +228,10 @@ pub fn recover(
     }
     job.quarantine_interrupted()?;
     let start = Instant::now();
-    let mut last_progress = start;
+    let mut clock = RecoveryClock {
+        start,
+        last_progress: start,
+    };
     let mut buffer = vec![0; block_bytes as usize];
 
     // Sweep readable areas before retrying. Consecutive failures increase
@@ -183,7 +240,10 @@ pub fn recover(
         let mut offset = gap.offset;
         let mut stride = block_bytes;
         while offset < gap.end() {
-            if start.elapsed() >= max_elapsed || last_progress.elapsed() >= max_without_progress {
+            if observe(clock.progress(job, RecoveryPhase::Sweep, offset)).is_break() {
+                return Ok(job.report(Stop::Cancelled));
+            }
+            if clock.elapsed(limits) {
                 return Ok(job.report(Stop::TimeLimit));
             }
             let range = Range {
@@ -203,7 +263,7 @@ pub fn recover(
                 Pass::Sweep { skip: skipped },
             )? {
                 Attempt::Saved => {
-                    last_progress = Instant::now();
+                    clock.last_progress = Instant::now();
                     stride = block_bytes;
                 }
                 Attempt::Media => stride = next_stride,
@@ -215,7 +275,7 @@ pub fn recover(
         }
     }
 
-    retry_pass(job, source, limits, &mut buffer, start, last_progress)
+    retry_pass(job, source, limits, &mut buffer, &mut clock, &mut observe)
 }
 
 fn retry_order(ranges: Vec<Range>, position: u64) -> impl Iterator<Item = Range> {
@@ -257,14 +317,11 @@ fn retry_pass(
     source: &mut impl Source,
     limits: Limits,
     buffer: &mut [u8],
-    start: Instant,
-    mut last_progress: Instant,
+    clock: &mut RecoveryClock,
+    observe: &mut impl FnMut(Progress) -> ControlFlow<()>,
 ) -> io::Result<Report> {
     let mut retry_reads = limits.retry_reads;
     let mut next_region = job.retry_cursor();
-    let timed_out = |last: Instant| {
-        start.elapsed() >= limits.max_elapsed || last.elapsed() >= limits.max_without_progress
-    };
 
     // Prefer ranges that have not failed at single-sector granularity.
     // Stored coarse failures are split without repeating the same reads.
@@ -273,7 +330,7 @@ fn retry_pass(
         let mut queued = VecDeque::new();
         let mut region_reads = 0;
         while retry_reads > 0 && region_reads < limits.retry_reads_per_region {
-            if timed_out(last_progress) {
+            if clock.elapsed(limits) {
                 job.move_retry_cursor(next_region)?;
                 return Ok(job.report(Stop::TimeLimit));
             }
@@ -295,10 +352,14 @@ fn retry_pass(
                 split(range, limits.sector_bytes, &mut queued);
                 continue;
             }
+            if observe(clock.progress(job, RecoveryPhase::Refine, range.offset)).is_break() {
+                job.move_retry_cursor(range.offset)?;
+                return Ok(job.report(Stop::Cancelled));
+            }
             region_reads += 1;
             retry_reads -= 1;
             match attempt(job, source, range, buffer, Pass::Retry { single_sector })? {
-                Attempt::Saved => last_progress = Instant::now(),
+                Attempt::Saved => clock.last_progress = Instant::now(),
                 Attempt::Media if single_sector => {}
                 Attempt::Media => split(range, limits.sector_bytes, &mut queued),
                 Attempt::Unavailable(kind) => return Ok(job.report(Stop::Unavailable(kind))),
@@ -315,8 +376,11 @@ fn retry_pass(
     if retry_reads > 0 && job.unprobed().is_empty() {
         let count = retry_reads.min(limits.retry_reads_per_region);
         for range in retry_order(job.known_bad(), job.retry_cursor()).take(count) {
-            if timed_out(last_progress) {
+            if clock.elapsed(limits) {
                 return Ok(job.report(Stop::TimeLimit));
+            }
+            if observe(clock.progress(job, RecoveryPhase::RetryKnown, range.offset)).is_break() {
+                return Ok(job.report(Stop::Cancelled));
             }
             match attempt(
                 job,
@@ -327,7 +391,7 @@ fn retry_pass(
                     single_sector: true,
                 },
             )? {
-                Attempt::Saved => last_progress = Instant::now(),
+                Attempt::Saved => clock.last_progress = Instant::now(),
                 Attempt::Media => {}
                 Attempt::Unavailable(kind) => return Ok(job.report(Stop::Unavailable(kind))),
             }
