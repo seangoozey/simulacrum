@@ -151,3 +151,16 @@ during an interruption. The tool leaves output as a raw working file with
 the associated journal. The Windows CI fixture is a disposable virtual disk.
 Bench testing on failing drives, hardware disconnects during reads, and
 whole-system reboot testing are still outstanding.
+
+## Inspect and export a recovery job
+
+```powershell
+cargo run --locked -- job-status bench-job
+cargo run --locked -- export-job bench-job bench-archive
+```
+
+Both commands verify committed output against the journal without opening the
+source. Stop the recovery job first. Export to a new directory on healthy
+storage. A partial export is usable and returns exit code 3, the same as
+inspecting an incomplete job. A complete job returns 0. An error returns 1.
+Keep the image together with its [recovery report](recovery-archive.md).

@@ -74,10 +74,13 @@ fn run(
 ) -> io::Result<bool> {
     let source = WindowsDiskSource::open(number, identity, Duration::from_secs(10))?;
     let location = RecoveryLocation::check(directory, source.disk().number)?;
-    let mut job =
-        FileJob::open_checked(location.job_path(), source.disk().bytes, identity, |file| {
-            location.check_opened_file(file)
-        })?;
+    let mut job = FileJob::open_checked(
+        location.job_path(),
+        source.disk().bytes,
+        u64::from(source.disk().sector_bytes),
+        identity,
+        |file| location.check_opened_file(file),
+    )?;
     let limits = Limits {
         max_elapsed,
         sector_bytes: u64::from(source.disk().sector_bytes),

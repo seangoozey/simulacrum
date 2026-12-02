@@ -20,17 +20,20 @@ jobs:
         run: cargo +stable test --locked
       - name: Verify independent Windows recovery
         run: |
-          $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench.vhdx'
-          cargo +stable run --locked -- image tests/fixtures/bench-fat12.raw $image
+          $job = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-job'
+          $archive = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-archive'
+          cargo +stable run --locked -- recover tests/fixtures/bench-fat12.raw $job
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          ./tests/windows-mount.ps1 -ImagePath $image
+          cargo +stable run --locked -- export-job $job $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./tests/windows-mount.ps1 -ImagePath (Join-Path $archive 'disk.vhdx')
       - name: Verify disk notifications
         run: |
-          $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench.vhdx'
+          $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-archive/disk.vhdx'
           ./tests/windows-disk-events.ps1 -ImagePath $image -Executable ./target/debug/simulacrum.exe
       - name: Verify read-only disk adapter
         run: |
-          $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench.vhdx'
+          $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-archive/disk.vhdx'
           $mounted = Mount-DiskImage -ImagePath $image -Access ReadOnly -PassThru -ErrorAction Stop
           try {
             $disk = $mounted | Get-Disk -ErrorAction Stop

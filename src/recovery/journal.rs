@@ -7,8 +7,10 @@ use std::{
     path::Path,
 };
 
-const MAGIC: &[u8; 8] = b"SIMRES01";
-const HEADER: usize = 80;
+const MAGIC_V1: &[u8; 8] = b"SIMRES01";
+const MAGIC: &[u8; 8] = b"SIMRES02";
+const HEADER_V1: usize = 80;
+const HEADER: usize = 88;
 const RECORD: usize = 81;
 const BEGIN: u8 = 1;
 const SAVED: u8 = 2;
@@ -16,6 +18,7 @@ const FINISHED: u8 = 3;
 const SUSPECT: u8 = 4;
 const CLEAR_SUSPECT: u8 = 5;
 const DEFER: u8 = 6;
+const BAD_SECTOR: u8 = 7;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -29,14 +32,82 @@ fn read_u64(bytes: &[u8]) -> u64 {
     u64::from_le_bytes(bytes.try_into().expect("fixed-width field"))
 }
 
+struct Header {
+    size: u64,
+    identity: [u8; 32],
+    sector: Option<u64>,
+}
+
+impl Header {
+    fn read(journal: &mut File) -> io::Result<Self> {
+        let mut bytes = [0; HEADER];
+        journal.read_exact(&mut bytes[..8])?;
+        let len = match &bytes[..8] {
+            magic if magic == MAGIC => HEADER,
+            magic if magic == MAGIC_V1 => HEADER_V1,
+            _ => return Err(invalid("unrecognized recovery journal version")),
+        };
+        journal.read_exact(&mut bytes[8..len])?;
+        let checksum = len - 32;
+        if digest(&bytes[..checksum]) != bytes[checksum..len] {
+            return Err(invalid("recovery journal header checksum mismatch"));
+        }
+        let size = read_u64(&bytes[8..16]);
+        let sector = (len == HEADER).then(|| read_u64(&bytes[48..56]));
+        if size == 0 || sector.is_some_and(|sector| !valid_geometry(size, sector)) {
+            return Err(invalid("invalid recovery journal geometry"));
+        }
+        Ok(Self {
+            size,
+            identity: bytes[16..48].try_into().unwrap(),
+            sector,
+        })
+    }
+
+    fn write(size: u64, sector: u64, identity: [u8; 32], journal: &mut File) -> io::Result<()> {
+        let mut bytes = [0; HEADER];
+        bytes[..8].copy_from_slice(MAGIC);
+        bytes[8..16].copy_from_slice(&size.to_le_bytes());
+        bytes[16..48].copy_from_slice(&identity);
+        bytes[48..56].copy_from_slice(&sector.to_le_bytes());
+        let checksum = digest(&bytes[..56]);
+        bytes[56..].copy_from_slice(&checksum);
+        journal.write_all(&bytes)?;
+        journal.sync_all()
+    }
+}
+
+pub(super) fn valid_geometry(size: u64, sector: u64) -> bool {
+    size > 0
+        && (512..=65536).contains(&sector)
+        && sector.is_power_of_two()
+        && size.is_multiple_of(sector)
+}
+
+fn check_regular_directory(path: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(path)?.file_type().is_dir() {
+        return Err(invalid("recovery job requires a regular directory"));
+    }
+    Ok(())
+}
+
+fn check_regular_file(path: &Path) -> io::Result<()> {
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(invalid("recovery job requires regular files"));
+    }
+    Ok(())
+}
+
 /// Stores a raw working image and a checked append-only range journal.
 pub struct FileJob {
     journal: File,
     output: File,
     size: u64,
+    expected_sector: Option<u64>,
     saved: BTreeMap<u64, Range>,
     suspect: BTreeMap<u64, Range>,
     deferred: BTreeMap<u64, Range>,
+    unreadable: BTreeMap<u64, Range>,
     pending: Option<Range>,
     journal_failed: bool,
 }
@@ -45,31 +116,30 @@ impl FileJob {
     /// The job directory must reside on healthy storage and belong to this job.
     /// Identity is supplied by the source adapter and must be stable on resume.
     pub fn open(directory: &Path, size: u64, identity: [u8; 32]) -> io::Result<Self> {
-        Self::open_checked(directory, size, identity, |_| Ok(()))
+        Self::open_checked(directory, size, 512, identity, |_| Ok(()))
     }
 
     /// Check each opened handle before initialization, replay, or payload writes.
     pub fn open_checked(
         directory: &Path,
         size: u64,
+        sector: u64,
         identity: [u8; 32],
         check: impl Fn(&File) -> io::Result<()>,
     ) -> io::Result<Self> {
-        if size == 0 {
-            return Err(invalid("empty recovery source"));
+        if !valid_geometry(size, sector) {
+            return Err(invalid("invalid recovery source geometry"));
         }
         let creating = match fs::create_dir(directory) {
             Ok(()) => true,
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
             Err(error) => return Err(error),
         };
-        if !fs::symlink_metadata(directory)?.file_type().is_dir() {
-            return Err(invalid("recovery job requires a regular directory"));
-        }
+        check_regular_directory(directory)?;
         let open = |name: &str| {
             let path = directory.join(name);
-            if !creating && !fs::symlink_metadata(&path)?.file_type().is_file() {
-                return Err(invalid("recovery job requires regular files"));
+            if !creating {
+                check_regular_file(&path)?;
             }
             OpenOptions::new()
                 .read(true)
@@ -77,42 +147,82 @@ impl FileJob {
                 .create_new(creating)
                 .open(path)
         };
-        let journal = open("ranges.log")?;
+        let mut journal = open("ranges.log")?;
         check(&journal)?;
         journal.try_lock().map_err(io::Error::from)?;
         let output = open("recovered.raw")?;
         check(&output)?;
         output.try_lock().map_err(io::Error::from)?;
-        let mut job = Self {
+        if creating {
+            output.set_len(size)?;
+            output.sync_all()?;
+            Header::write(size, sector, identity, &mut journal)?;
+            return Ok(Self::new(journal, output, size, Some(sector)));
+        }
+        let actual = Header::read(&mut journal)?;
+        if actual.size != size
+            || actual.identity != identity
+            || actual.sector.is_some_and(|value| value != sector)
+            || output.metadata()?.len() != size
+        {
+            return Err(invalid(
+                "recovery job identity, size, or sector geometry changed",
+            ));
+        }
+        let mut job = Self::new(journal, output, size, Some(sector));
+        job.replay(true)?;
+        Ok(job)
+    }
+
+    fn new(journal: File, output: File, size: u64, expected_sector: Option<u64>) -> Self {
+        Self {
             journal,
             output,
             size,
+            expected_sector,
             saved: BTreeMap::new(),
             suspect: BTreeMap::new(),
             deferred: BTreeMap::new(),
+            unreadable: BTreeMap::new(),
             pending: None,
             journal_failed: false,
-        };
-        let mut header = [0; HEADER];
-        header[..8].copy_from_slice(MAGIC);
-        header[8..16].copy_from_slice(&size.to_le_bytes());
-        header[16..48].copy_from_slice(&identity);
-        let checksum = digest(&header[..48]);
-        header[48..].copy_from_slice(&checksum);
-        if creating {
-            job.output.set_len(size)?;
-            job.output.sync_all()?;
-            job.journal.write_all(&header)?;
-            job.journal.sync_all()?;
-        } else {
-            let mut actual = [0; HEADER];
-            job.journal.read_exact(&mut actual)?;
-            if actual != header || job.output.metadata()?.len() != size {
-                return Err(invalid("recovery job identity, size, or header changed"));
-            }
-            job.replay()?;
         }
-        Ok(job)
+    }
+
+    pub fn snapshot(directory: &Path) -> io::Result<super::JobSnapshot> {
+        check_regular_directory(directory)?;
+        let open = |name: &str| {
+            let path = directory.join(name);
+            check_regular_file(&path)?;
+            let mut options = OpenOptions::new();
+            options.read(true);
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+                options.share_mode(FILE_SHARE_READ);
+            }
+            let file = options.open(path)?;
+            file.try_lock_shared().map_err(io::Error::from)?;
+            Ok::<_, io::Error>(file)
+        };
+        let mut journal = open("ranges.log")?;
+        let output = open("recovered.raw")?;
+        let header = Header::read(&mut journal)?;
+        if output.metadata()?.len() != header.size {
+            return Err(invalid("recovery output size changed"));
+        }
+        let mut job = Self::new(journal, output, header.size, header.sector);
+        job.replay(false)?;
+        let report = job.report(Stop::Incomplete);
+        Ok(super::JobSnapshot::new(
+            job.journal,
+            job.output,
+            job.size,
+            header.sector,
+            job.saved,
+            report,
+        ))
     }
 
     pub fn size(&self) -> u64 {
@@ -120,12 +230,18 @@ impl FileJob {
     }
 
     pub(super) fn aligned_to(&self, sector: u64) -> bool {
-        self.saved
-            .values()
-            .chain(self.suspect.values())
-            .chain(self.deferred.values())
-            .chain(self.pending.iter())
-            .all(|range| range.offset.is_multiple_of(sector) && range.len.is_multiple_of(sector))
+        self.expected_sector
+            .is_none_or(|expected| expected == sector)
+            && self
+                .saved
+                .values()
+                .chain(self.suspect.values())
+                .chain(self.deferred.values())
+                .chain(self.unreadable.values())
+                .chain(self.pending.iter())
+                .all(|range| {
+                    range.offset.is_multiple_of(sector) && range.len.is_multiple_of(sector)
+                })
     }
 
     fn check_defer(&self, range: Range) -> io::Result<()> {
@@ -133,6 +249,7 @@ impl FileJob {
             .pending
             .is_some_and(|pending| pending.offset == range.offset && pending.len <= range.len)
             || range.len > self.size - range.offset
+            || !self.range_aligned(range)
             || Self::overlaps(&self.deferred, range)
             || Self::overlaps(&self.saved, range)
             || Self::overlaps(&self.suspect, range)
@@ -148,12 +265,32 @@ impl FileJob {
             .is_some_and(|(_, existing)| existing.end() > range.offset)
     }
 
+    fn range_aligned(&self, range: Range) -> bool {
+        self.expected_sector.is_none_or(|sector| {
+            range.offset.is_multiple_of(sector) && range.len.is_multiple_of(sector)
+        })
+    }
+
+    fn remember_saved(&mut self, range: Range) {
+        let now_readable: Vec<_> = self
+            .unreadable
+            .range(range.offset..range.end())
+            .map(|(&offset, _)| offset)
+            .collect();
+        for offset in now_readable {
+            self.unreadable.remove(&offset);
+        }
+        self.saved.insert(range.offset, range);
+        self.pending = None;
+    }
+
     fn check_begin(&self, range: Range) -> io::Result<()> {
         if self.pending.is_some()
             || range.len == 0
             || range.len > 64 * 1024 * 1024
             || range.offset > self.size
             || range.len > self.size - range.offset
+            || !self.range_aligned(range)
             || Self::overlaps(&self.saved, range)
             || Self::overlaps(&self.suspect, range)
         {
@@ -162,9 +299,9 @@ impl FileJob {
         Ok(())
     }
 
-    fn replay(&mut self) -> io::Result<()> {
+    fn replay(&mut self, repair_tail: bool) -> io::Result<()> {
         let total = self.journal.metadata()?.len();
-        let mut position = HEADER as u64;
+        let mut position = self.journal.stream_position()?;
         let mut record = [0; RECORD];
         let mut buffer = Vec::new();
         while total - position >= RECORD as u64 {
@@ -191,10 +328,18 @@ impl FileJob {
                     if digest(&buffer) != record[17..49] {
                         return Err(invalid("checkpoint does not match recovered output"));
                     }
-                    self.saved.insert(range.offset, range);
-                    self.pending = None;
+                    self.remember_saved(range);
                 }
                 FINISHED if self.pending == Some(range) => self.pending = None,
+                BAD_SECTOR
+                    if self.pending == Some(range)
+                        && self
+                            .expected_sector
+                            .is_none_or(|sector| range.len == sector) =>
+                {
+                    self.unreadable.insert(range.offset, range);
+                    self.pending = None;
+                }
                 DEFER => {
                     self.check_defer(range)?;
                     self.deferred.insert(range.offset, range);
@@ -213,7 +358,7 @@ impl FileJob {
             }
             position += RECORD as u64;
         }
-        if position != total {
+        if position != total && repair_tail {
             self.journal.set_len(position)?;
             self.journal.sync_all()?;
         }
@@ -257,14 +402,17 @@ impl FileJob {
         self.output.write_all(bytes)?;
         self.output.sync_data()?;
         self.append(SAVED, range, digest(bytes))?;
-        self.saved.insert(range.offset, range);
-        self.pending = None;
+        self.remember_saved(range);
         Ok(())
     }
 
-    pub(super) fn finish_attempt(&mut self) -> io::Result<()> {
+    pub(super) fn finish_attempt(&mut self, bad_sector: bool) -> io::Result<()> {
         let range = self.pending.ok_or_else(|| invalid("no pending read"))?;
-        self.append(FINISHED, range, [0; 32])?;
+        let kind = if bad_sector { BAD_SECTOR } else { FINISHED };
+        self.append(kind, range, [0; 32])?;
+        if bad_sector {
+            self.unreadable.insert(range.offset, range);
+        }
         self.pending = None;
         Ok(())
     }
@@ -314,7 +462,7 @@ impl FileJob {
         )
     }
 
-    pub(super) fn report(&self, stop: Stop, unreadable: BTreeMap<u64, Range>) -> Report {
+    pub(super) fn report(&self, stop: Stop) -> Report {
         let missing = gaps(self.size, self.saved.values().copied());
         let recovered_bytes = self.size - missing.iter().map(|range| range.len).sum::<u64>();
         Report {
@@ -325,7 +473,7 @@ impl FileJob {
             },
             recovered_bytes,
             missing,
-            unreadable: unreadable.into_values().collect(),
+            unreadable: self.unreadable.values().copied().collect(),
             suspect: self.suspect.values().copied().chain(self.pending).collect(),
         }
     }

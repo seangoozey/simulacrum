@@ -1,5 +1,7 @@
 use sha2::{Digest, Sha256};
-use simulacrum::recovery::{FileJob, Limits, MonitoredSource, ReadFailure, Source, Stop, recover};
+use simulacrum::recovery::{
+    FileJob, Limits, MonitoredSource, ReadFailure, Report, Source, Stop, recover,
+};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom},
@@ -61,14 +63,33 @@ pub fn execute(
     }
     let mut source = MonitoredSource::new(source, Duration::from_secs(5).min(limits.max_elapsed))?;
     let report = recover(job, &mut source, limits)?;
+    Ok(print_report(size, &report))
+}
+
+pub fn status(directory: &Path) -> io::Result<bool> {
+    let job = FileJob::snapshot(directory)?;
+    Ok(print_report(job.size(), job.report()))
+}
+
+pub fn export(directory: &Path, output: &Path) -> io::Result<bool> {
+    let job = FileJob::snapshot(directory)?;
+    let image = job.export(output)?;
+    println!(
+        "Published {image} with recovery.tsv in {}.",
+        output.display()
+    );
+    Ok(print_report(job.size(), job.report()))
+}
+
+fn print_report(size: u64, report: &Report) -> bool {
     println!(
         "Recovered {} of {size} bytes ({:?}).",
         report.recovered_bytes, report.stop
     );
     for (label, ranges) in [
-        ("Missing", report.missing),
-        ("Unreadable this run", report.unreadable),
-        ("Suspect after interruption", report.suspect),
+        ("Missing", &report.missing),
+        ("Unreadable on last sector attempt", &report.unreadable),
+        ("Suspect after interruption", &report.suspect),
     ] {
         for range in ranges {
             println!(
@@ -77,5 +98,5 @@ pub fn execute(
             );
         }
     }
-    Ok(report.stop == Stop::Complete)
+    report.stop == Stop::Complete
 }

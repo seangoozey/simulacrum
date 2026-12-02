@@ -315,3 +315,120 @@ fn cli_reopens_job_and_rejects_changed_output() {
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("checkpoint does not match"));
 }
+
+#[test]
+fn partial_archive_excludes_uncommitted_output_and_retains_bad_sectors() {
+    use sha2::{Digest, Sha256};
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let archive = scratch.path().join("archive");
+    let mut disk = Disk::new(16);
+    disk.bad = 0..512;
+    let size = disk.bytes.len() as u64;
+    {
+        let mut job = FileJob::open(&directory, size, [2; 32]).unwrap();
+        let report = recover(&mut job, &mut disk, limits()).unwrap();
+        assert_eq!(
+            report.missing,
+            [Range {
+                offset: 0,
+                len: 512
+            }]
+        );
+        assert_eq!(report.unreadable, report.missing);
+    }
+    // Uncommitted bytes are not valid, even when present in the raw output.
+    OpenOptions::new()
+        .write(true)
+        .open(directory.join("recovered.raw"))
+        .unwrap()
+        .write_all(&[0xA5; 512])
+        .unwrap();
+    let mut journal = OpenOptions::new()
+        .append(true)
+        .open(directory.join("ranges.log"))
+        .unwrap();
+    journal.write_all(&[1; 12]).unwrap();
+    let original_len = journal.metadata().unwrap().len();
+    drop(journal);
+
+    let cli = env!("CARGO_BIN_EXE_simulacrum");
+    let status = Command::new(cli)
+        .arg("job-status")
+        .arg(&directory)
+        .output()
+        .unwrap();
+    assert_eq!(status.status.code(), Some(3));
+    assert!(String::from_utf8_lossy(&status.stdout).contains("Unreadable on last sector attempt"));
+    let result = Command::new(cli)
+        .arg("export-job")
+        .arg(&directory)
+        .arg(&archive)
+        .output()
+        .unwrap();
+    assert_eq!(
+        result.status.code(),
+        Some(3),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let restored = scratch.path().join("restored.raw");
+    assert!(
+        Command::new(cli)
+            .arg("restore")
+            .arg(archive.join("disk.vhdx"))
+            .arg(&restored)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let bytes = fs::read(restored).unwrap();
+    assert!(bytes[..512].iter().all(|&byte| byte == 0));
+    assert_eq!(bytes[512..], disk.bytes[512..]);
+    let manifest = fs::read_to_string(archive.join("recovery.tsv")).unwrap();
+    assert!(manifest.contains("state\tpartial\n"));
+    assert!(manifest.contains("missing\t0\t512\nunreadable\t0\t512\n"));
+    assert!(manifest.contains(&format!("logical_sha256\t{:x}\n", Sha256::digest(&bytes))));
+    assert_eq!(
+        fs::metadata(directory.join("ranges.log")).unwrap().len(),
+        original_len
+    );
+}
+
+#[test]
+fn older_job_still_resumes_and_exports_with_unknown_sector_size() {
+    use sha2::{Digest, Sha256};
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    fs::create_dir(&directory).unwrap();
+    let mut disk = Disk::new(8);
+    let size = disk.bytes.len() as u64;
+    let id = [3; 32];
+    let mut header = b"SIMRES01".to_vec();
+    header.extend_from_slice(&size.to_le_bytes());
+    header.extend_from_slice(&id);
+    let checksum = Sha256::digest(&header);
+    header.extend_from_slice(&checksum);
+    fs::write(directory.join("ranges.log"), header).unwrap();
+    fs::write(directory.join("recovered.raw"), vec![0; size as usize]).unwrap();
+    {
+        let mut job = FileJob::open(&directory, size, id).unwrap();
+        assert_eq!(
+            recover(&mut job, &mut disk, limits()).unwrap().stop,
+            Stop::Complete
+        );
+    }
+    let snapshot = FileJob::snapshot(&directory).unwrap();
+    let archive = scratch.path().join("archive");
+    assert_eq!(snapshot.export(&archive).unwrap(), "disk.raw");
+    assert_eq!(fs::read(archive.join("disk.raw")).unwrap(), disk.bytes);
+    assert!(
+        fs::read_to_string(archive.join("recovery.tsv"))
+            .unwrap()
+            .contains("logical_sector_bytes\tunknown")
+    );
+    assert_eq!(
+        snapshot.export(&archive).unwrap_err().kind(),
+        io::ErrorKind::AlreadyExists
+    );
+}

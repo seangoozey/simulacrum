@@ -6,7 +6,7 @@ use std::{env, io, path::Path, process::ExitCode, time::Duration};
 
 use virtdisk::{Image, ImageFormat, compare_images, convert_image};
 
-const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum disks [--identity] (Windows)\n  simulacrum watch-disks <seconds> (Windows)\n  simulacrum recover-disk <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum recover-disk-retry <disk-number> <fingerprint> <job-directory> [seconds] (Windows)";
+const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum job-status <job-directory>\n  simulacrum export-job <job-directory> <new-archive-directory>\n  simulacrum disks [--identity] (Windows)\n  simulacrum watch-disks <seconds> (Windows)\n  simulacrum recover-disk <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum recover-disk-retry <disk-number> <fingerprint> <job-directory> [seconds] (Windows)";
 
 fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     match command {
@@ -66,6 +66,18 @@ fn main() -> ExitCode {
     if args.len() == 1 && matches!(args[0].to_str(), Some("--help" | "-h")) {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
+    }
+    match args.as_slice() {
+        [command, job] if command == "job-status" => {
+            return recovery_exit("job-status", file_recovery::status(Path::new(job)));
+        }
+        [command, job, output] if command == "export-job" => {
+            return recovery_exit(
+                "export-job",
+                file_recovery::export(Path::new(job), Path::new(output)),
+            );
+        }
+        _ => {}
     }
     #[cfg(windows)]
     if let [command, seconds] = args.as_slice()

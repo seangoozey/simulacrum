@@ -217,6 +217,7 @@ mod tests {
         let mut job = FileJob::open_checked(
             location.job_path(),
             fixture.len() as u64,
+            512,
             identity,
             |file| location.check_opened_file(file),
         )

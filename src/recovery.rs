@@ -2,15 +2,17 @@
 
 mod journal;
 mod monitored;
+mod snapshot;
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::VecDeque,
     io,
     time::{Duration, Instant},
 };
 
 pub use journal::FileJob;
 pub use monitored::MonitoredSource;
+pub use snapshot::JobSnapshot;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Range {
@@ -108,12 +110,17 @@ enum Attempt {
     Unavailable(io::ErrorKind),
 }
 
+enum Pass {
+    Sweep { skip: Range },
+    Retry { single_sector: bool },
+}
+
 fn attempt(
     job: &mut FileJob,
     source: &mut impl Source,
     range: Range,
     buffer: &mut [u8],
-    skip_on_media_error: Option<Range>,
+    pass: Pass,
 ) -> io::Result<Attempt> {
     job.begin(range)?;
     let buffer = &mut buffer[..range.len as usize];
@@ -123,9 +130,9 @@ fn attempt(
             Ok(Attempt::Saved)
         }
         Err(ReadFailure::Media) => {
-            match skip_on_media_error {
-                Some(skipped) => job.defer(skipped)?,
-                None => job.finish_attempt()?,
+            match pass {
+                Pass::Sweep { skip } => job.defer(skip)?,
+                Pass::Retry { single_sector } => job.finish_attempt(single_sector)?,
             }
             Ok(Attempt::Media)
         }
@@ -162,7 +169,6 @@ pub fn recover(job: &mut FileJob, source: &mut impl Source, limits: Limits) -> i
     let start = Instant::now();
     let mut last_progress = start;
     let mut buffer = vec![0; block_bytes as usize];
-    let mut unreadable = BTreeMap::new();
 
     // Sweep readable areas before retrying. Consecutive failures increase
     // the stride, and the gaps are still eligible for the second pass.
@@ -171,7 +177,7 @@ pub fn recover(job: &mut FileJob, source: &mut impl Source, limits: Limits) -> i
         let mut stride = block_bytes;
         while offset < gap.end() {
             if start.elapsed() >= max_elapsed || last_progress.elapsed() >= max_without_progress {
-                return Ok(job.report(Stop::TimeLimit, unreadable));
+                return Ok(job.report(Stop::TimeLimit));
             }
             let range = Range {
                 offset,
@@ -182,14 +188,20 @@ pub fn recover(job: &mut FileJob, source: &mut impl Source, limits: Limits) -> i
                 offset,
                 len: next_stride.min(gap.end() - offset),
             };
-            match attempt(job, source, range, &mut buffer, Some(skipped))? {
+            match attempt(
+                job,
+                source,
+                range,
+                &mut buffer,
+                Pass::Sweep { skip: skipped },
+            )? {
                 Attempt::Saved => {
                     last_progress = Instant::now();
                     stride = block_bytes;
                 }
                 Attempt::Media => stride = next_stride,
                 Attempt::Unavailable(kind) => {
-                    return Ok(job.report(Stop::Unavailable(kind), unreadable));
+                    return Ok(job.report(Stop::Unavailable(kind)));
                 }
             }
             offset += stride.min(gap.end() - offset);
@@ -203,7 +215,7 @@ pub fn recover(job: &mut FileJob, source: &mut impl Source, limits: Limits) -> i
         let mut queued = VecDeque::new();
         for _ in 0..retry_reads_per_region {
             if start.elapsed() >= max_elapsed || last_progress.elapsed() >= max_without_progress {
-                return Ok(job.report(Stop::TimeLimit, unreadable));
+                return Ok(job.report(Stop::TimeLimit));
             }
             if retry_reads == 0 {
                 break;
@@ -221,11 +233,16 @@ pub fn recover(job: &mut FileJob, source: &mut impl Source, limits: Limits) -> i
                 break;
             };
             retry_reads -= 1;
-            match attempt(job, source, range, &mut buffer, None)? {
+            let single_sector = range.len == sector_bytes;
+            match attempt(
+                job,
+                source,
+                range,
+                &mut buffer,
+                Pass::Retry { single_sector },
+            )? {
                 Attempt::Saved => last_progress = Instant::now(),
-                Attempt::Media if range.len == sector_bytes => {
-                    unreadable.insert(range.offset, range);
-                }
+                Attempt::Media if single_sector => {}
                 Attempt::Media => {
                     let left = (range.len / sector_bytes / 2) * sector_bytes;
                     queued.push_front(Range {
@@ -238,10 +255,10 @@ pub fn recover(job: &mut FileJob, source: &mut impl Source, limits: Limits) -> i
                     });
                 }
                 Attempt::Unavailable(kind) => {
-                    return Ok(job.report(Stop::Unavailable(kind), unreadable));
+                    return Ok(job.report(Stop::Unavailable(kind)));
                 }
             }
         }
     }
-    Ok(job.report(Stop::Incomplete, unreadable))
+    Ok(job.report(Stop::Incomplete))
 }
