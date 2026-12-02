@@ -1,7 +1,9 @@
 //! Read-only inventory using Configuration Manager and storage metadata.
 
 mod notifications;
+mod source;
 pub use notifications::{DiskEvent, DiskEvents};
+pub use source::WindowsDiskSource;
 
 use sha2::{Digest, Sha256};
 use std::{

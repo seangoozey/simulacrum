@@ -122,3 +122,10 @@ The watcher uses Windows Plug and Play notifications for arrival and removal.
 Windows CI attaches and detaches a read-only VHDX to exercise these
 notifications. An event queue overflow signals that the inventory needs to
 be refreshed.
+
+The experimental Windows source adapter opens a disk with read access only,
+rechecks its fingerprint on the opened handle, and uses aligned unbuffered
+reads. The test runner compares sectors from a disposable read-only VHDX mount
+with the original raw fixture. The adapter is not connected to a physical
+recovery CLI yet. Descriptor fingerprints are provisional and devices that
+present ambiguous metadata need stronger identity checks.

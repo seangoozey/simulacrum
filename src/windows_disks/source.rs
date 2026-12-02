@@ -1,0 +1,175 @@
+use super::{Disk, inventory, probe};
+use crate::recovery::{ReadFailure, Source};
+use std::{
+    fs::{File, OpenOptions},
+    io,
+    os::windows::fs::{FileExt, OpenOptionsExt},
+    sync::mpsc,
+    thread,
+    time::Duration,
+};
+use windows_sys::Win32::{
+    Foundation::{ERROR_CRC, ERROR_READ_FAULT, ERROR_SECTOR_NOT_FOUND},
+    Storage::FileSystem::{FILE_FLAG_NO_BUFFERING, FILE_SHARE_READ, FILE_SHARE_WRITE},
+};
+
+const MAX_READ: usize = 64 * 1024 * 1024;
+const BUFFER_ALIGNMENT: usize = 64 * 1024;
+
+/// A source handle opened with read access only. The identity is confirmed
+/// on the opened handle. A caller must still make sure the source is stable
+/// and use a deadline and journal when reading sectors.
+pub struct WindowsDiskSource {
+    device: File,
+    info: Disk,
+    buffer: Vec<u8>,
+}
+
+impl WindowsDiskSource {
+    /// Open a currently present disk with the fingerprint selected by the
+    /// operator. The fingerprint is descriptor evidence, not proof of global
+    /// uniqueness. Refuse an incomplete inventory or ambiguous selection.
+    pub fn open(number: u32, fingerprint: [u8; 32], timeout: Duration) -> io::Result<Self> {
+        let (send, receive) = mpsc::sync_channel(1);
+        thread::Builder::new()
+            .name("disk-open".into())
+            .spawn(move || {
+                let _ = send.send(Self::open_from_inventory(number, fingerprint));
+            })?;
+        receive.recv_timeout(timeout).map_err(|error| match error {
+            mpsc::RecvTimeoutError::Timeout => io::Error::new(
+                io::ErrorKind::TimedOut,
+                "physical disk open exceeded its deadline",
+            ),
+            mpsc::RecvTimeoutError::Disconnected => io::Error::other("physical disk open failed"),
+        })?
+    }
+
+    fn open_from_inventory(number: u32, fingerprint: [u8; 32]) -> io::Result<Self> {
+        let current = inventory()?;
+        if !current.unavailable.is_empty()
+            || !current
+                .disks
+                .iter()
+                .any(|disk| disk.number == number && disk.fingerprint == Some(fingerprint))
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "selected disk was missing or its identity was ambiguous",
+            ));
+        }
+        let source = Self::open_read_only(number)?;
+        if source.info.fingerprint != Some(fingerprint) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "disk identity changed while opening",
+            ));
+        }
+        Ok(source)
+    }
+
+    fn open_read_only(number: u32) -> io::Result<Self> {
+        let device = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_NO_BUFFERING)
+            .open(format!(r"\\.\PhysicalDrive{number}"))?;
+        let info = probe(&device)?;
+        if info.number != number {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "opened disk number differs",
+            ));
+        }
+        Ok(Self {
+            device,
+            info,
+            buffer: Vec::new(),
+        })
+    }
+
+    pub fn disk(&self) -> &Disk {
+        &self.info
+    }
+}
+
+fn classify(error: io::Error) -> ReadFailure {
+    match error.raw_os_error().map(|code| code as u32) {
+        Some(ERROR_CRC | ERROR_SECTOR_NOT_FOUND | ERROR_READ_FAULT) => ReadFailure::Media,
+        _ => ReadFailure::Unavailable(error),
+    }
+}
+
+impl Source for WindowsDiskSource {
+    fn read(&mut self, offset: u64, output: &mut [u8]) -> Result<(), ReadFailure> {
+        let len = output.len() as u64;
+        let sector = u64::from(self.info.sector_bytes);
+        if output.is_empty()
+            || output.len() > MAX_READ
+            || !offset.is_multiple_of(sector)
+            || !len.is_multiple_of(sector)
+            || offset > self.info.bytes
+            || len > self.info.bytes - offset
+        {
+            return Err(ReadFailure::Unavailable(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "read exceeds disk geometry or alignment",
+            )));
+        }
+
+        // Windows requires unbuffered offsets, lengths, and buffer addresses
+        // to be aligned. Keep the aligned bounce buffer owned by this source.
+        self.buffer.resize(output.len() + BUFFER_ALIGNMENT - 1, 0);
+        let start = self.buffer.as_ptr().align_offset(BUFFER_ALIGNMENT);
+        let buffer = &mut self.buffer[start..start + output.len()];
+        let count = self.device.seek_read(buffer, offset).map_err(classify)?;
+        if count != output.len() {
+            return Err(ReadFailure::Unavailable(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "device returned a short disk read",
+            )));
+        }
+        output.copy_from_slice(buffer);
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::recovery::MonitoredSource;
+
+    #[test]
+    fn classifies_known_media_errors_and_disconnects_separately() {
+        use windows_sys::Win32::Foundation::{ERROR_DEVICE_NOT_CONNECTED, ERROR_NOT_READY};
+        for media in [ERROR_CRC, ERROR_SECTOR_NOT_FOUND, ERROR_READ_FAULT] {
+            assert!(matches!(
+                classify(io::Error::from_raw_os_error(media as i32)),
+                ReadFailure::Media
+            ));
+        }
+        for unavailable in [ERROR_DEVICE_NOT_CONNECTED, ERROR_NOT_READY] {
+            assert!(matches!(
+                classify(io::Error::from_raw_os_error(unavailable as i32)),
+                ReadFailure::Unavailable(_)
+            ));
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a mounted read-only VHDX fixture on an isolated test host"]
+    fn read_externally_mounted_fixture() {
+        let number = std::env::var("SIMULACRUM_TEST_VHDX_NUMBER")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        let fixture = include_bytes!("../../tests/fixtures/bench-fat12.raw");
+        let source = WindowsDiskSource::open_read_only(number).unwrap();
+        assert_eq!(source.disk().bytes, fixture.len() as u64);
+        assert_eq!(source.disk().sector_bytes, 512);
+        let mut source = MonitoredSource::new(source, Duration::from_secs(5)).unwrap();
+        let mut actual = vec![0; fixture.len()];
+        source.read(0, &mut actual).unwrap();
+        assert!(actual == fixture.as_slice());
+    }
+}

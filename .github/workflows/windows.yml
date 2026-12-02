@@ -28,3 +28,18 @@ jobs:
         run: |
           $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench.vhdx'
           ./tests/windows-disk-events.ps1 -ImagePath $image -Executable ./target/debug/simulacrum.exe
+      - name: Verify read-only disk adapter
+        run: |
+          $image = Join-Path $env:RUNNER_TEMP 'simulacrum-bench.vhdx'
+          $mounted = Mount-DiskImage -ImagePath $image -Access ReadOnly -PassThru -ErrorAction Stop
+          try {
+            $disk = $mounted | Get-Disk -ErrorAction Stop
+            if (@($disk).Count -ne 1 -or $disk.Size -ne 3MB -or !$disk.IsReadOnly) {
+              throw 'Expected a single read-only 3 MiB fixture disk.'
+            }
+            $env:SIMULACRUM_TEST_VHDX_NUMBER = [string]$disk.Number
+            cargo +stable test --locked --lib read_externally_mounted_fixture -- --ignored
+            if ($LASTEXITCODE -ne 0) { throw 'Read-only disk adapter verification failed.' }
+          } finally {
+            Dismount-DiskImage -ImagePath $image
+          }
