@@ -7,7 +7,7 @@ use std::{env, io, path::Path, process::ExitCode, time::Duration};
 use simulacrum::archive::Archive;
 use virtdisk::{Image, ImageFormat, compare_images, convert_image};
 
-const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum job-status <job-directory>\n  simulacrum export-job <job-directory> <new-archive-directory>\n  simulacrum verify-archive <archive-directory>\n  simulacrum restore-archive <archive-directory> <new.raw> [--allow-partial]\n  simulacrum disks [--identity] (Windows)\n  simulacrum watch-disks <seconds> (Windows)\n  simulacrum recover-disk <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum recover-disk-retry <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum restore-disk <archive-directory> <disk-number> <fingerprint> --overwrite-target (Windows)";
+const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum job-status <job-directory>\n  simulacrum export-job <job-directory> <new-archive-directory>\n  simulacrum verify-archive <archive-directory>\n  simulacrum restore-archive <archive-directory> <new.raw> [--allow-partial]\n  simulacrum disks [--identity] (Windows)\n  simulacrum watch-disks <seconds> (Windows)\n  simulacrum recover-disk <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum recover-disk-retry <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum restore-disk <archive-directory> <disk-number> <fingerprint> --overwrite-target (Windows)\n  simulacrum clone-disk <source-number> <source-fingerprint> <target-number> <target-fingerprint> --overwrite-target (Windows)";
 
 fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     match command {
@@ -136,6 +136,7 @@ fn main() -> ExitCode {
                 return disk_recovery::command(command, rest);
             }
             ("restore-disk", _) => return disk_recovery::restore_command(rest),
+            ("clone-disk", _) => return disk_recovery::clone_command(rest),
             _ => {}
         }
     }

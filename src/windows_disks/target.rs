@@ -1,5 +1,8 @@
 use super::{invalid, inventory, probe, source::disk_attributes};
-use crate::transfer::{Geometry, RestoreTarget};
+use crate::{
+    deadline::Worker,
+    transfer::{Geometry, RestoreTarget},
+};
 use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
@@ -45,6 +48,17 @@ impl WindowsDiskTarget {
         if protected.contains(&number) {
             return Err(invalid("target disk contains the restore source"));
         }
+        let mut worker = Worker::new("target open", Duration::from_secs(20), move |()| {
+            Self::open_from_inventory(number, fingerprint, geometry)
+        })?;
+        worker.call(())?
+    }
+
+    fn open_from_inventory(
+        number: u32,
+        fingerprint: [u8; 32],
+        geometry: Geometry,
+    ) -> io::Result<Self> {
         let current = inventory()?;
         if !current.unavailable.is_empty()
             || current
@@ -231,12 +245,36 @@ impl RestoreTarget for WindowsDiskTarget {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::archive::Archive;
+    use crate::{
+        archive::Archive,
+        transfer::{MonitoredTarget, copy_direct},
+        windows_disks::WindowsDiskSource,
+    };
+
+    fn fixture_target(number: u32, geometry: Geometry, protected: &[u32]) -> WindowsDiskTarget {
+        use windows_sys::Win32::Storage::FileSystem::{BusTypeFileBackedVirtual, BusTypeVirtual};
+        assert!(!protected.contains(&number));
+        let devices = inventory().unwrap();
+        let disk = devices
+            .disks
+            .iter()
+            .find(|disk| disk.number == number)
+            .unwrap();
+        assert!([BusTypeFileBackedVirtual, BusTypeVirtual].contains(&(disk.bus_type as i32)));
+        let mut target = match disk.fingerprint {
+            Some(fingerprint) => WindowsDiskTarget::open(number, fingerprint, geometry, protected),
+            None => WindowsDiskTarget::open_checked(number, None, geometry),
+        }
+        .unwrap();
+        let mut first = [0; 512];
+        target.read_exact_at(0, &mut first).unwrap();
+        assert_eq!(first, [0; 512], "disposable fixture should start blank");
+        target
+    }
 
     #[test]
     #[ignore = "requires a disposable offline VHDX target on an isolated runner"]
     fn restore_to_disposable_vhdx_target() {
-        use windows_sys::Win32::Storage::FileSystem::{BusTypeFileBackedVirtual, BusTypeVirtual};
         let number = std::env::var("SIMULACRUM_TEST_TARGET_NUMBER")
             .unwrap()
             .parse::<u32>()
@@ -252,23 +290,41 @@ mod tests {
             }
         );
         let protected = archive.backing_disks().unwrap();
-        assert!(!protected.contains(&number));
-        let devices = inventory().unwrap();
-        let disk = devices
-            .disks
-            .iter()
-            .find(|disk| disk.number == number)
-            .unwrap();
-        assert!([BusTypeFileBackedVirtual, BusTypeVirtual].contains(&(disk.bus_type as i32)));
-        let mut target = match disk.fingerprint {
-            Some(fingerprint) => WindowsDiskTarget::open(number, fingerprint, geometry, &protected),
-            None => WindowsDiskTarget::open_checked(number, None, geometry),
-        }
-        .unwrap();
+        let target = fixture_target(number, geometry, &protected);
+        let mut target = MonitoredTarget::new(target, Duration::from_secs(15)).unwrap();
+        archive.restore_to_disk(&mut target).unwrap();
         let mut first = [0; 512];
         target.read_exact_at(0, &mut first).unwrap();
-        assert_eq!(first, [0; 512], "disposable fixture should start blank");
-        archive.restore_to_disk(&mut target).unwrap();
+        assert_eq!(&first[510..], &[0x55, 0xaa]);
+    }
+
+    #[test]
+    #[ignore = "requires two disposable VHDX disks on an isolated runner"]
+    fn clone_between_disposable_vhdx_disks() {
+        use windows_sys::Win32::Storage::FileSystem::{BusTypeFileBackedVirtual, BusTypeVirtual};
+        let source_number = std::env::var("SIMULACRUM_TEST_CLONE_SOURCE_NUMBER")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        let target_number = std::env::var("SIMULACRUM_TEST_TARGET_NUMBER")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        let source = WindowsDiskSource::open_read_only(source_number).unwrap();
+        assert!(
+            [BusTypeFileBackedVirtual, BusTypeVirtual].contains(&(source.disk().bus_type as i32))
+        );
+        source.check_offline_or_read_only().unwrap();
+        let geometry = Geometry {
+            bytes: 3 * 1024 * 1024,
+            sector_bytes: 512,
+        };
+        assert_eq!(source.disk().bytes, geometry.bytes);
+        assert_eq!(source.disk().sector_bytes, geometry.sector_bytes);
+        let target = fixture_target(target_number, geometry, &[source_number]);
+        let mut target = MonitoredTarget::new(target, Duration::from_secs(15)).unwrap();
+        copy_direct(source, geometry, &mut target, Duration::from_secs(5)).unwrap();
+        let mut first = [0; 512];
         target.read_exact_at(0, &mut first).unwrap();
         assert_eq!(&first[510..], &[0x55, 0xaa]);
     }

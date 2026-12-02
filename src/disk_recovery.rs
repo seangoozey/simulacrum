@@ -2,6 +2,7 @@ use crate::{file_recovery, recovery_duration, recovery_exit};
 use simulacrum::{
     archive::Archive,
     recovery::{FileJob, Limits},
+    transfer::{Geometry, MonitoredTarget, copy_direct},
     windows_disks::{RecoveryLocation, WindowsDiskSource, WindowsDiskTarget, inventory},
 };
 use std::{ffi::OsString, io, path::Path, process::ExitCode, time::Duration};
@@ -66,10 +67,71 @@ fn restore(directory: &Path, number: u32, identity: [u8; 32]) -> io::Result<()> 
     let archive = Archive::open(directory)?;
     let geometry = archive.complete_geometry()?;
     let protected = archive.backing_disks()?;
-    let mut target = WindowsDiskTarget::open(number, identity, geometry, &protected)?;
+    let target = WindowsDiskTarget::open(number, identity, geometry, &protected)?;
+    let mut target = MonitoredTarget::new(target, Duration::from_secs(15))?;
     archive.restore_to_disk(&mut target)?;
     println!(
         "Restored, flushed and verified {} bytes on offline disk {number}.",
+        geometry.bytes
+    );
+    Ok(())
+}
+
+pub fn clone_command(args: &[OsString]) -> ExitCode {
+    let [
+        source,
+        source_identity,
+        target,
+        target_identity,
+        authorization,
+    ] = args
+    else {
+        eprintln!(
+            "Usage: clone-disk <source-number> <source-fingerprint> <target-number> <target-fingerprint> --overwrite-target"
+        );
+        return ExitCode::from(2);
+    };
+    if authorization != "--overwrite-target" {
+        eprintln!("Disk cloning needs explicit --overwrite-target authorization.");
+        return ExitCode::from(2);
+    }
+    let parse = |number: &OsString, id: &OsString| {
+        Some((
+            number.to_str()?.parse::<u32>().ok()?,
+            fingerprint(id.to_str()?)?,
+        ))
+    };
+    let (Some(source), Some(target)) = (
+        parse(source, source_identity),
+        parse(target, target_identity),
+    ) else {
+        eprintln!("Specify Windows disk numbers and 64-digit fingerprints from disks --identity.");
+        return ExitCode::from(2);
+    };
+    recovery_exit("clone-disk", clone(source, target).map(|()| true))
+}
+
+fn clone(
+    (source_number, source_id): (u32, [u8; 32]),
+    (target_number, target_id): (u32, [u8; 32]),
+) -> io::Result<()> {
+    if source_number == target_number || source_id == target_id {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "choose distinct source and target disks",
+        ));
+    }
+    let source = WindowsDiskSource::open(source_number, source_id, Duration::from_secs(10))?;
+    let geometry = Geometry {
+        bytes: source.disk().bytes,
+        sector_bytes: source.disk().sector_bytes,
+    };
+    let target =
+        WindowsDiskTarget::open(target_number, target_id, geometry, &[source.disk().number])?;
+    let mut target = MonitoredTarget::new(target, Duration::from_secs(15))?;
+    copy_direct(source, geometry, &mut target, Duration::from_secs(5))?;
+    println!(
+        "Cloned, flushed and verified {} bytes on offline disk {target_number}.",
         geometry.bytes
     );
     Ok(())

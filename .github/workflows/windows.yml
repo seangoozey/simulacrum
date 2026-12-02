@@ -76,3 +76,32 @@ jobs:
           } finally {
             Dismount-DiskImage -ImagePath $target
           }
+      - name: Clone between disposable virtual disks
+        run: |
+          $raw = Join-Path $env:RUNNER_TEMP 'simulacrum-target-blank.raw'
+          $target = Join-Path $env:RUNNER_TEMP 'simulacrum-clone-blank.vhdx'
+          $source = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-archive/disk.vhdx'
+          cargo +stable run --locked -- image $raw $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $reading = Mount-DiskImage -ImagePath $source -Access ReadOnly -PassThru -ErrorAction Stop
+          try {
+            $writing = Mount-DiskImage -ImagePath $target -Access ReadWrite -PassThru -ErrorAction Stop
+            try {
+              $inputDisk = $reading | Get-Disk -ErrorAction Stop
+              $outputDisk = $writing | Get-Disk -ErrorAction Stop
+              if (@($inputDisk).Count -ne 1 -or @($outputDisk).Count -ne 1 -or
+                  $inputDisk.Number -eq $outputDisk.Number -or !$inputDisk.IsReadOnly -or
+                  $outputDisk.Size -ne 3MB -or $outputDisk.IsReadOnly -or $outputDisk.IsBoot -or $outputDisk.IsSystem) {
+                throw 'Expected distinct disposable source and target disks.'
+              }
+              Set-Disk -InputObject $outputDisk -IsOffline $true -ErrorAction Stop
+              $env:SIMULACRUM_TEST_CLONE_SOURCE_NUMBER = [string]$inputDisk.Number
+              $env:SIMULACRUM_TEST_TARGET_NUMBER = [string]$outputDisk.Number
+              cargo +stable test --locked --lib clone_between_disposable_vhdx_disks -- --ignored
+              if ($LASTEXITCODE -ne 0) { throw 'Disposable disk clone verification failed.' }
+            } finally {
+              Dismount-DiskImage -ImagePath $target
+            }
+          } finally {
+            Dismount-DiskImage -ImagePath $source
+          }

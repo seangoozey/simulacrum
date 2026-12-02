@@ -1,12 +1,13 @@
 use super::{Disk, control, invalid, inventory, probe};
-use crate::recovery::{ReadFailure, Source};
+use crate::{
+    deadline::Worker,
+    recovery::{ReadFailure, Source},
+};
 use std::{
     fs::{File, OpenOptions},
     io,
     mem::{offset_of, size_of},
     os::windows::fs::{FileExt, OpenOptionsExt},
-    sync::mpsc,
-    thread,
     time::Duration,
 };
 use windows_sys::Win32::{
@@ -35,24 +36,21 @@ impl WindowsDiskSource {
     /// operator. The fingerprint is descriptor evidence, not proof of global
     /// uniqueness. Refuse an incomplete inventory or ambiguous selection.
     pub fn open(number: u32, fingerprint: [u8; 32], timeout: Duration) -> io::Result<Self> {
-        let (send, receive) = mpsc::sync_channel(1);
-        thread::Builder::new()
-            .name("disk-open".into())
-            .spawn(move || {
-                let _ = send.send(Self::open_from_inventory(number, fingerprint));
-            })?;
-        receive.recv_timeout(timeout).map_err(|error| match error {
-            mpsc::RecvTimeoutError::Timeout => io::Error::new(
-                io::ErrorKind::TimedOut,
-                "physical disk open exceeded its deadline",
-            ),
-            mpsc::RecvTimeoutError::Disconnected => io::Error::other("physical disk open failed"),
-        })?
+        let mut worker = Worker::new("source open", timeout, move |()| {
+            Self::open_from_inventory(number, fingerprint)
+        })?;
+        worker.call(())?
     }
 
     fn open_from_inventory(number: u32, fingerprint: [u8; 32]) -> io::Result<Self> {
         let current = inventory()?;
         if !current.unavailable.is_empty()
+            || current
+                .disks
+                .iter()
+                .filter(|disk| disk.number == number)
+                .count()
+                != 1
             || !current
                 .disks
                 .iter()
@@ -74,7 +72,7 @@ impl WindowsDiskSource {
         Ok(source)
     }
 
-    fn open_read_only(number: u32) -> io::Result<Self> {
+    pub(super) fn open_read_only(number: u32) -> io::Result<Self> {
         let device = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -98,7 +96,7 @@ impl WindowsDiskSource {
         &self.info
     }
 
-    fn check_offline_or_read_only(&self) -> io::Result<()> {
+    pub(super) fn check_offline_or_read_only(&self) -> io::Result<()> {
         let flags = disk_attributes(&self.device)?;
         if flags & (DISK_ATTRIBUTE_OFFLINE | DISK_ATTRIBUTE_READ_ONLY) != 0 {
             return Ok(());

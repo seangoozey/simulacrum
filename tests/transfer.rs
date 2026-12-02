@@ -1,5 +1,8 @@
-use simulacrum::transfer::{Geometry, Phase, RestoreTarget, copy_verified};
-use std::io;
+use simulacrum::{
+    recovery::{ReadFailure, Source},
+    transfer::{Geometry, MonitoredTarget, Phase, RestoreTarget, copy_direct, copy_verified},
+};
+use std::{io, sync::mpsc, time::Duration};
 use virtdisk::ReadAt;
 
 struct Image(Vec<u8>);
@@ -109,4 +112,87 @@ fn readback_detects_corruption_after_flush() {
     target.corrupt_on_readback = false;
     copy_verified(&source, target.geometry(), &mut target, None).unwrap();
     assert_eq!(target.bytes, source.0);
+}
+
+#[test]
+fn direct_clone_stops_at_a_media_error_and_reports_the_incomplete_target() {
+    struct Damaged;
+    impl Source for Damaged {
+        fn read(&mut self, offset: u64, bytes: &mut [u8]) -> Result<(), ReadFailure> {
+            if offset != 0 {
+                return Err(ReadFailure::Media);
+            }
+            bytes.fill(26);
+            Ok(())
+        }
+    }
+    let mut target = Target::new(2 * 1024 * 1024, 512);
+    let error = copy_direct(
+        Damaged,
+        target.geometry(),
+        &mut target,
+        Duration::from_secs(1),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("source media error"));
+    assert_eq!(target.writes, 1);
+    assert!(target.bytes[..1024 * 1024].iter().all(|&byte| byte == 26));
+    assert!(target.bytes[1024 * 1024..].iter().all(|&byte| byte == 0));
+}
+
+#[test]
+fn timed_out_write_abandons_target_and_never_submits_more_io() {
+    struct SlowTarget {
+        release: mpsc::Receiver<()>,
+        events: mpsc::Sender<&'static str>,
+    }
+    impl RestoreTarget for SlowTarget {
+        fn geometry(&self) -> Geometry {
+            Geometry {
+                bytes: 4096,
+                sector_bytes: 512,
+            }
+        }
+
+        fn write_exact_at(&mut self, _: u64, _: &[u8]) -> io::Result<()> {
+            self.events.send("started").unwrap();
+            self.release.recv().unwrap();
+            self.events.send("finished").unwrap();
+            Ok(())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            self.events.send("flushed").unwrap();
+            Ok(())
+        }
+
+        fn read_exact_at(&mut self, _: u64, _: &mut [u8]) -> io::Result<()> {
+            unreachable!()
+        }
+    }
+    let (release, gate) = mpsc::channel();
+    let (events, observed) = mpsc::channel();
+    let target = SlowTarget {
+        release: gate,
+        events,
+    };
+    let mut target = MonitoredTarget::new(target, Duration::from_millis(150)).unwrap();
+    assert_eq!(
+        target.write_exact_at(0, &[1; 512]).unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+    assert!(target.flush().is_err());
+    release.send(()).unwrap();
+    assert_eq!(
+        observed.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "started"
+    );
+    assert_eq!(
+        observed.recv_timeout(Duration::from_secs(1)).unwrap(),
+        "finished"
+    );
+    assert_eq!(
+        observed.recv_timeout(Duration::from_secs(1)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
 }

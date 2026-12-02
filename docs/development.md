@@ -191,3 +191,19 @@ writing, then flushes and reads back the entire target. An interrupted
 restore may leave the target partially written. Keep it offline and use
 the verified archive again. This command does not resize partitions or
 test bootability.
+
+For a stable, readable source disk, direct cloning uses the same target
+authorization and exact geometry checks:
+
+```powershell
+cargo run --locked -- clone-disk <source-number> <source-fingerprint> <target-number> <target-fingerprint> --overwrite-target
+```
+
+Keep the source offline or write-protected. This command copies directly
+without an intermediate image, flushes the target, and verifies its entire
+contents against the bytes read from the source. A media error stops direct
+cloning and reports an incomplete target. Use the resumable `recover-disk`
+path for a failing source. Restore and clone request cancellation if a target
+operation exceeds 15 seconds. An outstanding write may still complete in
+the driver after timeout, so keep the target offline and recheck it before
+attempting another operation.

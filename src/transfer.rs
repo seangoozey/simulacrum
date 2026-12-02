@@ -1,7 +1,11 @@
 //! Sector-aligned transfer with flush and full destination readback.
 
+use crate::{
+    deadline::Worker,
+    recovery::{MonitoredSource, ReadFailure, Source},
+};
 use sha2::{Digest, Sha256};
-use std::{fmt, io};
+use std::{fmt, io, sync::Mutex, time::Duration};
 use virtdisk::ReadAt;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -16,6 +20,106 @@ pub trait RestoreTarget {
     fn write_exact_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()>;
     fn flush(&mut self) -> io::Result<()>;
     fn read_exact_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()>;
+}
+
+enum TargetRequest {
+    Write(u64, Vec<u8>),
+    Flush,
+    Read(u64, usize),
+}
+
+/// Runs destination I/O on a dedicated worker with a per-operation deadline.
+/// After a timeout, any outstanding write can still finish inside Windows.
+/// No further transfer request is issued to the target once that happens.
+pub struct MonitoredTarget {
+    geometry: Geometry,
+    worker: Worker<TargetRequest, io::Result<Vec<u8>>>,
+}
+
+impl MonitoredTarget {
+    pub fn new(
+        mut target: impl RestoreTarget + Send + 'static,
+        deadline: Duration,
+    ) -> io::Result<Self> {
+        let geometry = target.geometry();
+        let worker = Worker::new("target I/O", deadline, move |request| match request {
+            TargetRequest::Write(offset, bytes) => {
+                target.write_exact_at(offset, &bytes).map(|()| Vec::new())
+            }
+            TargetRequest::Flush => target.flush().map(|()| Vec::new()),
+            TargetRequest::Read(offset, len) => {
+                let mut buffer = vec![0; len];
+                target.read_exact_at(offset, &mut buffer).map(|()| buffer)
+            }
+        })?;
+        Ok(Self { geometry, worker })
+    }
+}
+
+impl RestoreTarget for MonitoredTarget {
+    fn geometry(&self) -> Geometry {
+        self.geometry
+    }
+
+    fn write_exact_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.worker
+            .call(TargetRequest::Write(offset, bytes.to_vec()))??;
+        Ok(())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.worker.call(TargetRequest::Flush)??;
+        Ok(())
+    }
+
+    fn read_exact_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+        let result = self
+            .worker
+            .call(TargetRequest::Read(offset, bytes.len()))??;
+        bytes.copy_from_slice(&result);
+        Ok(())
+    }
+}
+
+struct DirectSource {
+    bytes: u64,
+    reader: Mutex<MonitoredSource>,
+}
+
+impl ReadAt for DirectSource {
+    fn len(&self) -> u64 {
+        self.bytes
+    }
+
+    fn read_exact_at(&self, offset: u64, bytes: &mut [u8]) -> virtdisk::io::Result<()> {
+        let mut reader = self
+            .reader
+            .lock()
+            .map_err(|_| io::Error::other("source worker lock failed"))?;
+        reader.read(offset, bytes).map_err(|error| match error {
+            ReadFailure::Media => io::Error::new(
+                io::ErrorKind::InvalidData,
+                "source media error; use recover-disk to salvage this source",
+            ),
+            ReadFailure::Unavailable(error) => error,
+        })?;
+        Ok(())
+    }
+}
+
+/// Clone a stable source without an intermediate image. On a source error,
+/// the destination remains an incomplete clone and the error names the offset.
+pub fn copy_direct(
+    source: impl Source + Send + 'static,
+    geometry: Geometry,
+    target: &mut impl RestoreTarget,
+    source_deadline: Duration,
+) -> io::Result<()> {
+    let source = DirectSource {
+        bytes: geometry.bytes,
+        reader: Mutex::new(MonitoredSource::new(source, source_deadline)?),
+    };
+    copy_verified(&source, geometry, target, None).map_err(io::Error::other)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
