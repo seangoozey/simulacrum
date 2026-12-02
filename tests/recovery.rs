@@ -611,3 +611,34 @@ fn progress_callback_can_pause_at_a_checkpoint_and_resume_cleanly() {
     );
     assert_eq!(disk.attempts[0].start, 2048);
 }
+
+#[test]
+fn archive_preserves_4k_logical_sector_size_and_restores_raw_bytes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let archive = scratch.path().join("archive");
+    let mut disk = Disk::new(24);
+    let size = disk.bytes.len() as u64;
+    let identity = [27; 32];
+    let limits = Limits {
+        sector_bytes: 4096,
+        block_bytes: 4096,
+        max_skip_bytes: 8192,
+        ..Limits::default()
+    };
+    {
+        let mut job = FileJob::open_checked(&directory, size, 4096, identity, |_| Ok(())).unwrap();
+        assert_eq!(
+            recover(&mut job, &mut disk, limits).unwrap().stop,
+            Stop::Complete
+        );
+    }
+    assert!(FileJob::open(&directory, size, identity).is_err());
+    let snapshot = FileJob::snapshot(&directory).unwrap();
+    assert_eq!(snapshot.export(&archive).unwrap(), "disk.raw");
+    let archive = simulacrum::archive::Archive::open(&archive).unwrap();
+    assert_eq!(archive.complete_geometry().unwrap().sector_bytes, 4096);
+    let restored = scratch.path().join("restored.raw");
+    archive.restore(&restored, false).unwrap();
+    assert_eq!(fs::read(restored).unwrap(), disk.bytes);
+}
