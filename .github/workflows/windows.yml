@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Update Rust
-        run: rustup update stable --component rustfmt --component clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt,clippy
       - name: Check formatting
         run: cargo +stable fmt --check
       - name: Lint
