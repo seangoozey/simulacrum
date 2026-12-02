@@ -1,0 +1,317 @@
+use simulacrum::recovery::{
+    FileJob, Limits, MonitoredSource, Range, ReadFailure, Source, Stop, recover,
+};
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Seek, SeekFrom, Write},
+    ops::Range as Span,
+    process::Command,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+struct Disk {
+    bytes: Vec<u8>,
+    bad: Span<u64>,
+    disconnect_at: Option<u64>,
+    fail_once: Option<u64>,
+    attempts: Vec<Span<u64>>,
+}
+
+impl Disk {
+    fn new(sectors: usize) -> Self {
+        Self {
+            bytes: (0..sectors * 512).map(|i| (i % 251 + 1) as u8).collect(),
+            bad: 0..0,
+            disconnect_at: None,
+            fail_once: None,
+            attempts: Vec::new(),
+        }
+    }
+}
+
+impl Source for Disk {
+    fn read(&mut self, offset: u64, buffer: &mut [u8]) -> Result<(), ReadFailure> {
+        let end = offset + buffer.len() as u64;
+        self.attempts.push(offset..end);
+        if self.disconnect_at == Some(offset) {
+            return Err(ReadFailure::Unavailable(io::ErrorKind::NotConnected.into()));
+        }
+        if self
+            .fail_once
+            .is_some_and(|point| (offset..end).contains(&point))
+        {
+            self.fail_once = None;
+            return Err(ReadFailure::Media);
+        }
+        if !self.bad.is_empty() && offset < self.bad.end && self.bad.start < end {
+            buffer.fill(0xA5);
+            return Err(ReadFailure::Media);
+        }
+        buffer.copy_from_slice(&self.bytes[offset as usize..end as usize]);
+        Ok(())
+    }
+}
+
+fn limits() -> Limits {
+    Limits {
+        block_bytes: 2048,
+        max_skip_bytes: 8192,
+        retry_reads_per_region: 14,
+        retry_reads: 20,
+        ..Limits::default()
+    }
+}
+
+#[test]
+fn skips_long_bad_region_and_budgets_probes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let mut disk = Disk::new(1024);
+    disk.bad = 4096..(disk.bytes.len() as u64 - 8192);
+    disk.fail_once = Some(0);
+    let mut job = FileJob::open(&directory, disk.bytes.len() as u64, [0; 32]).unwrap();
+    let report = recover(&mut job, &mut disk, limits()).unwrap();
+    let last = disk.bytes.len() - 4096;
+    let tail_probe = disk
+        .attempts
+        .iter()
+        .position(|range| range.end > last as u64)
+        .unwrap();
+    let first_refinement = disk
+        .attempts
+        .iter()
+        .position(|range| range.end - range.start < 2048)
+        .unwrap();
+    assert!(tail_probe < first_refinement);
+    assert!(
+        disk.attempts
+            .iter()
+            .filter(|range| disk.bad.contains(&range.start))
+            .count()
+            < 90
+    );
+    assert_eq!(report.stop, Stop::Incomplete);
+    assert!(!report.unreadable.is_empty());
+    drop(job);
+    let output = fs::read(directory.join("recovered.raw")).unwrap();
+    assert_eq!(output[..4096], disk.bytes[..4096]);
+    assert_eq!(output[last..], disk.bytes[last..]);
+    assert!(output[4096..last - 4096].iter().all(|&byte| byte == 0));
+}
+
+#[test]
+fn torn_checkpoint_defers_in_flight_range_and_preserves_committed_bytes() {
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let mut disk = Disk::new(16);
+    let size = disk.bytes.len() as u64;
+    disk.disconnect_at = Some(2048);
+    {
+        let mut job = FileJob::open(&directory, size, [7; 32]).unwrap();
+        let report = recover(&mut job, &mut disk, limits()).unwrap();
+        assert_eq!(report.stop, Stop::Unavailable(io::ErrorKind::NotConnected));
+        assert_eq!(report.recovered_bytes, 2048);
+    }
+    // Simulate payload reaching disk, followed by a torn journal commit.
+    let mut output = OpenOptions::new()
+        .write(true)
+        .open(directory.join("recovered.raw"))
+        .unwrap();
+    output.seek(SeekFrom::Start(2048)).unwrap();
+    output.write_all(&disk.bytes[2048..4096]).unwrap();
+    drop(output);
+    OpenOptions::new()
+        .append(true)
+        .open(directory.join("ranges.log"))
+        .unwrap()
+        .write_all(&[2; 40])
+        .unwrap();
+
+    assert!(FileJob::open(&directory, size, [8; 32]).is_err());
+    disk.disconnect_at = None;
+    disk.attempts.clear();
+    let mut job = FileJob::open(&directory, size, [7; 32]).unwrap();
+    let report = recover(&mut job, &mut disk, limits()).unwrap();
+    assert_eq!(
+        report.suspect,
+        [Range {
+            offset: 2048,
+            len: 2048
+        }]
+    );
+    assert_eq!(report.missing, report.suspect);
+    assert!(disk.attempts.iter().all(|range| range.start >= 4096));
+    drop(job);
+
+    let mut job = FileJob::open(&directory, size, [7; 32]).unwrap();
+    job.retry_interrupted().unwrap();
+    disk.attempts.clear();
+    assert_eq!(
+        recover(&mut job, &mut disk, limits()).unwrap().stop,
+        Stop::Complete
+    );
+    assert_eq!(disk.attempts.len(), 1);
+    assert_eq!(disk.attempts[0], 2048..4096);
+    drop(job);
+    assert_eq!(
+        fs::read(directory.join("recovered.raw")).unwrap(),
+        disk.bytes
+    );
+}
+
+#[test]
+fn resumed_sweep_preserves_adaptive_skips() {
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let mut disk = Disk::new(32);
+    let size = disk.bytes.len() as u64;
+    disk.bad = 0..4096;
+    disk.disconnect_at = Some(4096);
+    {
+        let mut job = FileJob::open(&directory, size, [0; 32]).unwrap();
+        assert_eq!(
+            recover(&mut job, &mut disk, limits()).unwrap().stop,
+            Stop::Unavailable(io::ErrorKind::NotConnected)
+        );
+    }
+    disk.disconnect_at = None;
+    disk.attempts.clear();
+    let mut job = FileJob::open(&directory, size, [0; 32]).unwrap();
+    let report = recover(&mut job, &mut disk, limits()).unwrap();
+    assert_eq!(disk.attempts[0].start, 6144);
+    assert_eq!(
+        report.missing,
+        [Range {
+            offset: 0,
+            len: 6144
+        }]
+    );
+}
+
+#[test]
+fn timed_out_reader_cannot_publish_late_data() {
+    struct Blocked(mpsc::Receiver<()>);
+    impl Source for Blocked {
+        fn read(&mut self, _: u64, buffer: &mut [u8]) -> Result<(), ReadFailure> {
+            self.0.recv().unwrap();
+            buffer.fill(0xA5);
+            Ok(())
+        }
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let (release, blocked) = mpsc::channel();
+    let mut source = MonitoredSource::new(Blocked(blocked), Duration::from_millis(30)).unwrap();
+    let mut job = FileJob::open(&directory, 4096, [0; 32]).unwrap();
+    let report = recover(&mut job, &mut source, limits()).unwrap();
+    assert_eq!(report.stop, Stop::Unavailable(io::ErrorKind::TimedOut));
+    assert_eq!(report.recovered_bytes, 0);
+    release.send(()).unwrap();
+    drop(job);
+    assert!(
+        fs::read(directory.join("recovered.raw"))
+            .unwrap()
+            .iter()
+            .all(|&byte| byte == 0)
+    );
+}
+
+#[test]
+fn resumes_after_worker_process_is_killed() {
+    const CHILD_DIRECTORY: &str = "SIMULACRUM_CRASH_TEST_DIRECTORY";
+    const IDENTITY: [u8; 32] = [42; 32];
+    let mut disk = Disk::new(16);
+    let size = disk.bytes.len() as u64;
+    if let Some(directory) = std::env::var_os(CHILD_DIRECTORY) {
+        struct CrashPoint<'a> {
+            disk: Disk,
+            marker: &'a std::path::Path,
+        }
+        impl Source for CrashPoint<'_> {
+            fn read(&mut self, offset: u64, buffer: &mut [u8]) -> Result<(), ReadFailure> {
+                if offset == 2048 {
+                    fs::write(self.marker, []).unwrap();
+                    loop {
+                        thread::park();
+                    }
+                }
+                self.disk.read(offset, buffer)
+            }
+        }
+        let directory = std::path::PathBuf::from(directory);
+        let marker = directory.join("in-flight");
+        let mut job = FileJob::open(&directory, size, IDENTITY).unwrap();
+        let mut source = CrashPoint {
+            disk,
+            marker: &marker,
+        };
+        recover(&mut job, &mut source, limits()).unwrap();
+        panic!("child should wait for termination at the second read");
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let marker = directory.join("in-flight");
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "resumes_after_worker_process_is_killed"])
+        .env(CHILD_DIRECTORY, &directory)
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !marker.exists() && Instant::now() < deadline && child.try_wait().unwrap().is_none() {
+        thread::sleep(Duration::from_millis(10));
+    }
+    let reached_crash_point = marker.exists();
+    let _ = child.kill();
+    child.wait().unwrap();
+    assert!(reached_crash_point, "child did not reach the second read");
+
+    let mut job = FileJob::open(&directory, size, IDENTITY).unwrap();
+    let report = recover(&mut job, &mut disk, limits()).unwrap();
+    assert_eq!(report.recovered_bytes, size - 2048);
+    assert_eq!(
+        report.suspect,
+        [Range {
+            offset: 2048,
+            len: 2048
+        }]
+    );
+    assert!(disk.attempts.iter().all(|range| range.start >= 4096));
+}
+
+#[test]
+fn cli_reopens_job_and_rejects_changed_output() {
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bench-fat12.raw");
+    let run = || {
+        Command::new(env!("CARGO_BIN_EXE_simulacrum"))
+            .arg("recover")
+            .arg(&source)
+            .arg(&directory)
+            .output()
+            .unwrap()
+    };
+    for _ in 0..2 {
+        let output = run();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    assert!(fs::read(directory.join("recovered.raw")).unwrap() == fs::read(&source).unwrap());
+    OpenOptions::new()
+        .write(true)
+        .open(directory.join("recovered.raw"))
+        .unwrap()
+        .write_all(&[0xA5])
+        .unwrap();
+    let output = run();
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("checkpoint does not match"));
+}

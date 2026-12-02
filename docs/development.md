@@ -70,6 +70,34 @@ elevated PowerShell session:
 
 7-Zip can also recover `RECOVER.TXT` independently from the VHDX.
 
+### Resumable recovery prototype
+
+```powershell
+cargo run --locked -- recover tests/fixtures/bench-fat12.raw bench-job 300
+```
+
+Run the same command again to resume. Use a job directory on healthy local
+storage. Keep the input unchanged and keep `recovered.raw` with `ranges.log`.
+The prototype hashes the entire source file before opening a job to check its
+identity. This is for file testing. A future physical-disk adapter will need
+an identity check that works without reading the entire failing disk.
+
+An incomplete run returns exit code 3 and prints the missing byte ranges.
+The working raw image may contain zeros or unconfirmed bytes in these ranges.
+Only a complete job establishes that the entire image was recovered.
+After an interruption the normal command defers suspect ranges. Use
+`recover-retry` with the same arguments to explicitly make them eligible.
+If committed output fails verification, the prototype stops and preserves
+the job. The optional seconds argument sets the elapsed limit checked between
+attempts. A read has its own deadline, and initial hashing and journal
+verification occur before the recovery timer starts.
+
+The recovery tests inject intermittent failures, long bad regions, a stalled
+worker, a disconnect, and a torn checkpoint. The prototype isolates late
+reads in a worker thread and has no physical device or kernel cancellation
+integration. Reboot testing in a disposable Windows VM remains a separate
+acceptance check.
+
 ```powershell
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings

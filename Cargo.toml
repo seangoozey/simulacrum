@@ -6,6 +6,7 @@ rust-version = "1.96"
 publish = false
 
 [dependencies]
+sha2 = "0.10"
 virtdisk = "0.3.1"
 
 [dev-dependencies]

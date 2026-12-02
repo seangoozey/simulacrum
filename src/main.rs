@@ -1,8 +1,10 @@
-use std::{env, io, path::Path, process::ExitCode};
+mod file_recovery;
+
+use std::{env, io, path::Path, process::ExitCode, time::Duration};
 
 use virtdisk::{Image, ImageFormat, compare_images, convert_image};
 
-const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>";
+const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]";
 
 fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     match command {
@@ -39,6 +41,32 @@ fn main() -> ExitCode {
     if args.len() == 1 && matches!(args[0].to_str(), Some("--help" | "-h")) {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
+    }
+    if let [command, source, directory, rest @ ..] = args.as_slice()
+        && let Some(command @ ("recover" | "recover-retry")) = command.to_str()
+    {
+        let seconds = match rest {
+            [] => Some(300),
+            [seconds] => seconds.to_str().and_then(|value| value.parse::<u64>().ok()),
+            _ => None,
+        };
+        let Some(seconds) = seconds.filter(|&seconds| seconds > 0) else {
+            eprintln!("Recovery time must be a positive integer number of seconds.");
+            return ExitCode::from(2);
+        };
+        return match file_recovery::run(
+            command,
+            Path::new(source),
+            Path::new(directory),
+            Duration::from_secs(seconds),
+        ) {
+            Ok(true) => ExitCode::SUCCESS,
+            Ok(false) => ExitCode::from(3),
+            Err(error) => {
+                eprintln!("simulacrum {command}: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     let [command, source, destination] = args.as_slice() else {
         eprintln!("{USAGE}");

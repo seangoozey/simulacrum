@@ -28,4 +28,5 @@ Compressed packaging must preserve an independently documented recovery path.
 ## Development
 
 The first prototype converts between raw disk files and standalone dynamic VHDX.
+It also exercises resumable recovery with a raw working image and range journal.
 See [development setup and CLI examples](docs/development.md).
