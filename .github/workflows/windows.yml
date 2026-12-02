@@ -26,6 +26,14 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable run --locked -- export-job $job $archive
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable run --locked -- verify-archive $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $restored = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-restored.raw'
+          cargo +stable run --locked -- restore-archive $archive $restored
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $restored).Hash -ne (Get-FileHash tests/fixtures/bench-fat12.raw).Hash) {
+            throw 'The restored archive differs from the fixture.'
+          }
           ./tests/windows-mount.ps1 -ImagePath (Join-Path $archive 'disk.vhdx')
       - name: Verify disk notifications
         run: |

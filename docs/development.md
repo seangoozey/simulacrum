@@ -157,6 +157,8 @@ whole-system reboot testing are still outstanding.
 ```powershell
 cargo run --locked -- job-status bench-job
 cargo run --locked -- export-job bench-job bench-archive
+cargo run --locked -- verify-archive bench-archive
+cargo run --locked -- restore-archive bench-archive bench-restored.raw
 ```
 
 Both commands verify committed output against the journal without opening the
@@ -164,3 +166,9 @@ source. Stop the recovery job first. Export to a new directory on healthy
 storage. A partial export is usable and returns exit code 3, the same as
 inspecting an incomplete job. A complete job returns 0. An error returns 1.
 Keep the image together with its [recovery report](recovery-archive.md).
+
+Verification checks the report's geometry, missing ranges, and logical
+SHA-256. Restore publishes a new raw file only after the staged copy passes
+those checks and refuses to replace an existing path. For partial archives,
+pass `--allow-partial` to restore. A verified partial archive or partial
+restore returns exit code 3, and the archive report identifies the gaps.

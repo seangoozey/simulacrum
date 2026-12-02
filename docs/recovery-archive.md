@@ -44,3 +44,8 @@ data read as zero on the source. Verify the digest by hashing the raw image
 directly or converting the entire VHDX to raw with a standard disk image
 tool and hashing the resulting byte stream. The digest checks integrity and
 does not authenticate the archive.
+
+Simulacrum verifies this format with `verify-archive`. Use
+`restore-archive --allow-partial` only when the missing ranges are acceptable
+for the intended use. The raw restore preserves the archived placeholder
+zeros and does not recreate data listed as missing.

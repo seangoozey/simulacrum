@@ -1,0 +1,7 @@
+SIMULACRUM-RECOVERY	1
+image	disk.vhdx
+state	complete
+size_bytes	3145728
+logical_sector_bytes	512
+recovered_bytes	3145728
+logical_sha256	155410737ae3616720c2fa97cd544eead964643d059cebb2febd5014a3a110ae
