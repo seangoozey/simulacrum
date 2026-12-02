@@ -34,11 +34,34 @@ apply to the future physical-disk engine.
 - Persist a versioned range map and job identity on healthy storage. A range
   becomes durably recovered only after its output is durably written. Resume
   after cancellation, removal, or process restart from the last valid
-  checkpoint. Save enough state to avoid retrying a known failing range first
-  after a reconnect.
+  checkpoint.
 - Reopen and verify device identity and geometry before resuming. A reused
   disk number or matching capacity is insufficient. If identity is ambiguous,
   pause for operator review. Revalidate a physical destination before writing.
+
+## Whole-system crash and reboot
+
+Assume Windows can blue-screen or reset during any read, output write, or
+checkpoint update. Recovery must work without a shutdown handler or a final
+checkpoint. Treat power loss the same way.
+
+- Keep the job journal on healthy storage. Persist output data and any image
+  metadata needed to locate it before committing a checkpoint that marks
+  those ranges recovered. Make checkpoints verifiable and preserve a prior
+  valid checkpoint so a torn update can be detected and discarded.
+- Before submitting reads, record a bounded in-flight range or batch on
+  healthy storage. After an unclean shutdown, treat that range as incomplete
+  unless a valid checkpoint confirms it. Defer suspect reads until other
+  regions have been tried so resuming does not immediately repeat the read
+  that may have crashed Windows.
+- After reboot, present interrupted jobs for operator review. Revalidate
+  source and destination identity, geometry, and the output state referenced
+  by the checkpoint before further I/O. If the output cannot substantiate a
+  checkpoint, fall back to a valid one or flag affected ranges as uncertain.
+  Never report uncertain or uncommitted bytes as recovered.
+- Bound the amount of work that may need to be repeated by checkpointing
+  periodically. If the recovery storage cannot confirm durable writes, pause
+  the job and report the problem.
 
 ## Output and verification
 
@@ -55,6 +78,11 @@ failure ranges, stalled requests that ignore cancellation, unplug and reconnect,
 a different disk reusing the same number, and a process crash between writing
 data and checkpointing it. Verify that the job continues past damaged regions,
 preserves recovered bytes across restarts, and reports gaps accurately.
+
+Test abrupt shutdown and reboot in a disposable Windows VM. Interrupt at
+read submission, during output writes, and before and during checkpoint
+commit. Verify that torn checkpoints are rejected, previously committed
+ranges remain usable, and suspect reads are deferred after restart.
 
 References for implementation include the
 [GNU ddrescue recovery algorithm](https://www.gnu.org/software/ddrescue/manual/ddrescue_manual.html)
