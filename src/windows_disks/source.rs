@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_CRC, ERROR_READ_FAULT, ERROR_SECTOR_NOT_FOUND},
+    Foundation::{ERROR_CRC, ERROR_READ_FAULT, ERROR_SECTOR_NOT_FOUND, ERROR_WRITE_PROTECT},
     Storage::FileSystem::{FILE_FLAG_NO_BUFFERING, FILE_SHARE_READ, FILE_SHARE_WRITE},
     System::Ioctl::{
         DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY, GET_DISK_ATTRIBUTES,
-        IOCTL_DISK_GET_DISK_ATTRIBUTES,
+        IOCTL_DISK_GET_DISK_ATTRIBUTES, IOCTL_DISK_IS_WRITABLE,
     },
 };
 
@@ -111,12 +111,18 @@ impl WindowsDiskSource {
             .get(start..start + 8)
             .ok_or_else(|| invalid("short disk attributes response"))?;
         let flags = u64::from_le_bytes(raw.try_into().expect("eight-byte attributes"));
-        if flags & (DISK_ATTRIBUTE_OFFLINE | DISK_ATTRIBUTE_READ_ONLY) == 0 {
-            return Err(invalid(
-                "source disk must be offline or read-only in Windows",
-            ));
+        if flags & (DISK_ATTRIBUTE_OFFLINE | DISK_ATTRIBUTE_READ_ONLY) != 0 {
+            return Ok(());
         }
-        Ok(())
+        // An attachment can enforce write protection without setting the
+        // persistent disk attributes, as read-only VHDX mounts do.
+        match control(&self.device, IOCTL_DISK_IS_WRITABLE, &[], &mut []) {
+            Err(error) if error.raw_os_error() == Some(ERROR_WRITE_PROTECT as i32) => Ok(()),
+            Err(error) => Err(error),
+            Ok(_) => Err(invalid(
+                "source disk must be offline or read-only in Windows",
+            )),
+        }
     }
 }
 
