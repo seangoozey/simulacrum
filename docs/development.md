@@ -202,8 +202,21 @@ cargo run --locked -- clone-disk <source-number> <source-fingerprint> <target-nu
 Keep the source offline or write-protected. This command copies directly
 without an intermediate image, flushes the target, and verifies its entire
 contents against the bytes read from the source. A media error stops direct
-cloning and reports an incomplete target. Use the resumable `recover-disk`
-path for a failing source. Restore and clone request cancellation if a target
+cloning and reports an incomplete target. Restore and clone request cancellation if a target
 operation exceeds 15 seconds. An outstanding write may still complete in
 the driver after timeout, so keep the target offline and recheck it before
 attempting another operation.
+
+For a failing source, use resumable direct cloning with a journal directory
+on a third, healthy local disk. No working image is created:
+
+```powershell
+cargo run --locked -- clone-recover <source-number> <source-fingerprint> <target-number> <target-fingerprint> D:\clone-job --overwrite-target 300
+```
+
+The journal binds both fingerprints and the disk geometry. Run the same
+command with the current disk numbers to continue. Use `clone-recover-retry`
+to revisit ranges that were in flight during an interruption. The job verifies
+previously committed target bytes before resuming and reads back all committed
+ranges before reporting completion. A partial clone can still contain old
+target bytes in the missing ranges. Keep it offline and keep the journal.

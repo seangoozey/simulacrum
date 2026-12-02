@@ -1,5 +1,5 @@
 use simulacrum::recovery::{
-    FileJob, Limits, MonitoredSource, Range, ReadFailure, Source, Stop, recover,
+    FileJob, Limits, MonitoredSource, Range, ReadFailure, Source, Stop, TargetJob, recover,
 };
 use std::{
     fs::{self, OpenOptions},
@@ -431,4 +431,96 @@ fn older_job_still_resumes_and_exports_with_unknown_sector_size() {
         snapshot.export(&archive).unwrap_err().kind(),
         io::ErrorKind::AlreadyExists
     );
+}
+
+#[test]
+fn journaled_clone_resumes_and_rejects_changed_targets_without_writing() {
+    use simulacrum::transfer::{Geometry, RestoreTarget};
+    use std::sync::{Arc, Mutex};
+
+    struct Target(Arc<Mutex<Vec<u8>>>);
+    impl RestoreTarget for Target {
+        fn geometry(&self) -> Geometry {
+            Geometry {
+                bytes: self.0.lock().unwrap().len() as u64,
+                sector_bytes: 512,
+            }
+        }
+
+        fn write_exact_at(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+            let offset = offset as usize;
+            self.0.lock().unwrap()[offset..offset + bytes.len()].copy_from_slice(bytes);
+            Ok(())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn read_exact_at(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+            let offset = offset as usize;
+            bytes.copy_from_slice(&self.0.lock().unwrap()[offset..offset + bytes.len()]);
+            Ok(())
+        }
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("clone");
+    let mut source = Disk::new(20);
+    let storage = Arc::new(Mutex::new(vec![0xca; source.bytes.len()]));
+    let open = |id| {
+        TargetJob::open_target_checked(
+            &directory,
+            Target(Arc::clone(&storage)),
+            [4; 32],
+            id,
+            |_| Ok(()),
+        )
+    };
+    source.disconnect_at = Some(2048);
+    {
+        let mut job = open([5; 32]).unwrap();
+        let report = recover(&mut job, &mut source, limits()).unwrap();
+        assert_eq!(report.stop, Stop::Unavailable(io::ErrorKind::NotConnected));
+        assert_eq!(report.recovered_bytes, 2048);
+    }
+    assert!(open([6; 32]).is_err());
+    storage.lock().unwrap()[0] ^= 1;
+    assert!(
+        open([5; 32])
+            .err()
+            .unwrap()
+            .to_string()
+            .contains("checkpoint does not match")
+    );
+    storage.lock().unwrap()[0] ^= 1;
+
+    source.disconnect_at = None;
+    source.attempts.clear();
+    {
+        let mut job = open([5; 32]).unwrap();
+        let report = recover(&mut job, &mut source, limits()).unwrap();
+        assert_eq!(
+            report.suspect,
+            [Range {
+                offset: 2048,
+                len: 2048
+            }]
+        );
+        assert!(source.attempts.iter().all(|range| range.start >= 4096));
+        assert!(job.verify_target().is_err());
+    }
+    assert!(
+        storage.lock().unwrap()[2048..4096]
+            .iter()
+            .all(|&byte| byte == 0xca)
+    );
+    let mut job = open([5; 32]).unwrap();
+    job.retry_interrupted().unwrap();
+    assert_eq!(
+        recover(&mut job, &mut source, limits()).unwrap().stop,
+        Stop::Complete
+    );
+    job.verify_target().unwrap();
+    assert_eq!(*storage.lock().unwrap(), source.bytes);
 }

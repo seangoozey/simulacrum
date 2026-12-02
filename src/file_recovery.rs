@@ -81,7 +81,7 @@ pub fn export(directory: &Path, output: &Path) -> io::Result<bool> {
     Ok(print_report(job.size(), job.report()))
 }
 
-fn print_report(size: u64, report: &Report) -> bool {
+pub fn print_report(size: u64, report: &Report) -> bool {
     println!(
         "Recovered {} of {size} bytes ({:?}).",
         report.recovered_bytes, report.stop

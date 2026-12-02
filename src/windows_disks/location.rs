@@ -29,6 +29,10 @@ pub struct RecoveryLocation {
 
 impl RecoveryLocation {
     pub fn check(job: &Path, source_disk: u32) -> io::Result<Self> {
+        Self::check_excluding(job, &[source_disk])
+    }
+
+    pub fn check_excluding(job: &Path, excluded: &[u32]) -> io::Result<Self> {
         // Resolve ordinary relative paths before inspecting the final component.
         let job = std::path::absolute(job)?;
         let (anchor, child) = match fs::symlink_metadata(&job) {
@@ -61,7 +65,12 @@ impl RecoveryLocation {
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
             .open(volume_name)?;
         let destination = single_extent_disk(&volume_file)?;
-        if destination == source_disk {
+        if excluded.contains(&destination) {
+            if excluded.len() != 1 {
+                return Err(invalid(
+                    "clone journal must be on a disk separate from source and target",
+                ));
+            }
             return Err(invalid("recovery job is on the source disk"));
         }
         let inventory = inventory()?;

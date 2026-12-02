@@ -1,4 +1,5 @@
 use super::{Range, Report, Stop, gaps};
+use crate::transfer::RestoreTarget;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -98,10 +99,68 @@ fn check_regular_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Stores a raw working image and a checked append-only range journal.
-pub struct FileJob {
+pub type FileJob = JournalJob<File>;
+pub type TargetJob<T> = JournalJob<TargetOutput<T>>;
+
+/// Storage for verified recovery blocks. Persist must make bytes durable before
+/// returning. A failure leaves the journal range uncommitted.
+pub trait RecoveryOutput {
+    fn read_into(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()>;
+    fn persist(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()>;
+}
+
+impl RecoveryOutput for File {
+    fn read_into(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+        self.seek(SeekFrom::Start(offset))?;
+        self.read_exact(bytes)
+    }
+
+    fn persist(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        self.seek(SeekFrom::Start(offset))?;
+        self.write_all(bytes)?;
+        self.sync_data()
+    }
+}
+
+pub struct TargetOutput<T> {
+    target: T,
+    verification: Vec<u8>,
+}
+
+impl<T: RestoreTarget> RecoveryOutput for TargetOutput<T> {
+    fn read_into(&mut self, offset: u64, bytes: &mut [u8]) -> io::Result<()> {
+        self.target.read_exact_at(offset, bytes)
+    }
+
+    fn persist(&mut self, offset: u64, bytes: &[u8]) -> io::Result<()> {
+        let write = self
+            .target
+            .write_exact_at(offset, bytes)
+            .and_then(|()| self.target.flush());
+        if let Err(error) = write {
+            return Err(io::Error::new(
+                error.kind(),
+                format!(
+                    "target write or flush failed at byte {offset}. This range is uncommitted: {error}"
+                ),
+            ));
+        }
+        self.verification.resize(bytes.len(), 0);
+        self.target.read_exact_at(offset, &mut self.verification)?;
+        if self.verification != bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("target readback differs at byte {offset}. This range is uncommitted"),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Checked append-only range journal backed by a local file or a disk target.
+pub struct JournalJob<T: RecoveryOutput> {
     journal: File,
-    output: File,
+    output: T,
     size: u64,
     expected_sector: Option<u64>,
     saved: BTreeMap<u64, Range>,
@@ -112,7 +171,7 @@ pub struct FileJob {
     journal_failed: bool,
 }
 
-impl FileJob {
+impl JournalJob<File> {
     /// The job directory must reside on healthy storage and belong to this job.
     /// Identity is supplied by the source adapter and must be stable on resume.
     pub fn open(directory: &Path, size: u64, identity: [u8; 32]) -> io::Result<Self> {
@@ -174,21 +233,6 @@ impl FileJob {
         Ok(job)
     }
 
-    fn new(journal: File, output: File, size: u64, expected_sector: Option<u64>) -> Self {
-        Self {
-            journal,
-            output,
-            size,
-            expected_sector,
-            saved: BTreeMap::new(),
-            suspect: BTreeMap::new(),
-            deferred: BTreeMap::new(),
-            unreadable: BTreeMap::new(),
-            pending: None,
-            journal_failed: false,
-        }
-    }
-
     pub fn snapshot(directory: &Path) -> io::Result<super::JobSnapshot> {
         check_regular_directory(directory)?;
         let open = |name: &str| {
@@ -223,6 +267,107 @@ impl FileJob {
             job.saved,
             report,
         ))
+    }
+}
+
+impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
+    /// Binds the journal to the ordered source and target fingerprints.
+    /// Check the journal handle belongs to independent healthy storage.
+    pub fn open_target_checked(
+        directory: &Path,
+        target: T,
+        source_id: [u8; 32],
+        target_id: [u8; 32],
+        check: impl Fn(&File) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        if source_id == target_id {
+            return Err(invalid(
+                "clone requires distinct source and target identities",
+            ));
+        }
+        let geometry = target.geometry();
+        let size = geometry.bytes;
+        let sector = u64::from(geometry.sector_bytes);
+        if !valid_geometry(size, sector) {
+            return Err(invalid("invalid clone target geometry"));
+        }
+        let mut hash = Sha256::new();
+        hash.update(b"Simulacrum direct clone v1");
+        hash.update(source_id);
+        hash.update(target_id);
+        let identity: [u8; 32] = hash.finalize().into();
+
+        let creating = match fs::create_dir(directory) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
+            Err(error) => return Err(error),
+        };
+        check_regular_directory(directory)?;
+        let path = directory.join("clone-ranges.log");
+        if !creating {
+            check_regular_file(&path)?;
+        }
+        let mut journal = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(creating)
+            .open(path)?;
+        check(&journal)?;
+        journal.try_lock().map_err(io::Error::from)?;
+        if creating {
+            Header::write(size, sector, identity, &mut journal)?;
+        } else {
+            let actual = Header::read(&mut journal)?;
+            if actual.identity != identity || actual.size != size || actual.sector != Some(sector) {
+                return Err(invalid(
+                    "clone journal source, target, or disk geometry changed",
+                ));
+            }
+        }
+        let output = TargetOutput {
+            target,
+            verification: Vec::new(),
+        };
+        let mut job = Self::new(journal, output, size, Some(sector));
+        if !creating {
+            job.replay(true)?;
+        }
+        Ok(job)
+    }
+
+    /// Re-read every committed target range before declaring the clone complete.
+    pub fn verify_target(&mut self) -> io::Result<()> {
+        self.journal.seek(SeekFrom::Start(0))?;
+        Header::read(&mut self.journal)?;
+        self.saved.clear();
+        self.suspect.clear();
+        self.deferred.clear();
+        self.unreadable.clear();
+        self.pending = None;
+        self.replay(false)?;
+        if !self.report(Stop::Incomplete).missing.is_empty() {
+            return Err(invalid(
+                "clone verification found uncommitted target ranges",
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl<T: RecoveryOutput> JournalJob<T> {
+    fn new(journal: File, output: T, size: u64, expected_sector: Option<u64>) -> Self {
+        Self {
+            journal,
+            output,
+            size,
+            expected_sector,
+            saved: BTreeMap::new(),
+            suspect: BTreeMap::new(),
+            deferred: BTreeMap::new(),
+            unreadable: BTreeMap::new(),
+            pending: None,
+            journal_failed: false,
+        }
     }
 
     pub fn size(&self) -> u64 {
@@ -323,8 +468,7 @@ impl FileJob {
                 }
                 SAVED if self.pending == Some(range) => {
                     buffer.resize(range.len as usize, 0);
-                    self.output.seek(SeekFrom::Start(range.offset))?;
-                    self.output.read_exact(&mut buffer)?;
+                    self.output.read_into(range.offset, &mut buffer)?;
                     if digest(&buffer) != record[17..49] {
                         return Err(invalid("checkpoint does not match recovered output"));
                     }
@@ -398,9 +542,7 @@ impl FileJob {
         if self.pending != Some(range) || range.len != bytes.len() as u64 {
             return Err(invalid("output does not match pending range"));
         }
-        self.output.seek(SeekFrom::Start(range.offset))?;
-        self.output.write_all(bytes)?;
-        self.output.sync_data()?;
+        self.output.persist(range.offset, bytes)?;
         self.append(SAVED, range, digest(bytes))?;
         self.remember_saved(range);
         Ok(())

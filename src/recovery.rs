@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub use journal::FileJob;
+pub use journal::{FileJob, JournalJob, RecoveryOutput, TargetJob};
 pub use monitored::MonitoredSource;
 pub use snapshot::JobSnapshot;
 
@@ -116,7 +116,7 @@ enum Pass {
 }
 
 fn attempt(
-    job: &mut FileJob,
+    job: &mut JournalJob<impl RecoveryOutput>,
     source: &mut impl Source,
     range: Range,
     buffer: &mut [u8],
@@ -142,7 +142,11 @@ fn attempt(
     }
 }
 
-pub fn recover(job: &mut FileJob, source: &mut impl Source, limits: Limits) -> io::Result<Report> {
+pub fn recover(
+    job: &mut JournalJob<impl RecoveryOutput>,
+    source: &mut impl Source,
+    limits: Limits,
+) -> io::Result<Report> {
     let Limits {
         sector_bytes,
         block_bytes,

@@ -18,9 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Storage::FileSystem::{
-        FILE_FLAG_NO_BUFFERING, FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    },
+    Storage::FileSystem::{FILE_FLAG_NO_BUFFERING, FILE_FLAG_WRITE_THROUGH},
     System::{
         Ioctl::{DISK_ATTRIBUTE_OFFLINE, DISK_ATTRIBUTE_READ_ONLY},
         SystemInformation::GetSystemDirectoryW,
@@ -88,7 +86,7 @@ impl WindowsDiskTarget {
         let file = OpenOptions::new()
             .read(true)
             .write(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .share_mode(0)
             .custom_flags(FILE_FLAG_NO_BUFFERING | FILE_FLAG_WRITE_THROUGH)
             .open(format!(r"\\.\PhysicalDrive{number}"))?;
         let opened = probe(&file)?;
@@ -266,6 +264,10 @@ mod tests {
             None => WindowsDiskTarget::open_checked(number, None, geometry),
         }
         .unwrap();
+        assert!(
+            WindowsDiskSource::open_read_only(number).is_err(),
+            "target must be exclusive"
+        );
         let mut first = [0; 512];
         target.read_exact_at(0, &mut first).unwrap();
         assert_eq!(first, [0; 512], "disposable fixture should start blank");
@@ -327,5 +329,63 @@ mod tests {
         let mut first = [0; 512];
         target.read_exact_at(0, &mut first).unwrap();
         assert_eq!(&first[510..], &[0x55, 0xaa]);
+    }
+
+    #[test]
+    #[ignore = "requires two disposable VHDX disks on an isolated runner"]
+    fn resume_clone_between_disposable_vhdx_disks() {
+        use crate::recovery::{Limits, ReadFailure, Source, Stop, TargetJob, recover};
+        struct Interrupted(WindowsDiskSource);
+        impl Source for Interrupted {
+            fn read(&mut self, offset: u64, bytes: &mut [u8]) -> Result<(), ReadFailure> {
+                if offset == 1024 * 1024 {
+                    return Err(ReadFailure::Unavailable(io::ErrorKind::NotConnected.into()));
+                }
+                self.0.read(offset, bytes)
+            }
+        }
+        let number = |name| std::env::var(name).unwrap().parse::<u32>().unwrap();
+        let source_number = number("SIMULACRUM_TEST_CLONE_SOURCE_NUMBER");
+        let target_number = number("SIMULACRUM_TEST_TARGET_NUMBER");
+        let geometry = Geometry {
+            bytes: 3 * 1024 * 1024,
+            sector_bytes: 512,
+        };
+        let scratch = tempfile::tempdir().unwrap();
+        let location = crate::windows_disks::RecoveryLocation::check_excluding(
+            &scratch.path().join("job"),
+            &[source_number, target_number],
+        )
+        .unwrap();
+        let open = |target| {
+            TargetJob::open_target_checked(location.job_path(), target, [4; 32], [5; 32], |file| {
+                location.check_opened_file(file)
+            })
+            .unwrap()
+        };
+        {
+            let source = WindowsDiskSource::open_read_only(source_number).unwrap();
+            source.check_offline_or_read_only().unwrap();
+            let mut job = open(fixture_target(target_number, geometry, &[source_number]));
+            let report = recover(&mut job, &mut Interrupted(source), Limits::default()).unwrap();
+            assert_eq!(report.recovered_bytes, 1024 * 1024);
+            assert_eq!(report.stop, Stop::Unavailable(io::ErrorKind::NotConnected));
+        }
+        // This disk was already selected and verified as a disposable virtual
+        // disk above. No number is reused or retargeted in the test harness.
+        let target = WindowsDiskTarget::open_checked(target_number, None, geometry).unwrap();
+        let mut job = open(target);
+        let mut source = WindowsDiskSource::open_read_only(source_number).unwrap();
+        let incomplete = recover(&mut job, &mut source, Limits::default()).unwrap();
+        assert_eq!(incomplete.recovered_bytes, 2 * 1024 * 1024);
+        assert_eq!(incomplete.suspect.len(), 1);
+        job.retry_interrupted().unwrap();
+        assert_eq!(
+            recover(&mut job, &mut source, Limits::default())
+                .unwrap()
+                .stop,
+            Stop::Complete
+        );
+        job.verify_target().unwrap();
     }
 }
