@@ -32,3 +32,7 @@ It also exercises resumable recovery with a raw working image and range journal.
 Recovery jobs can be exported with a [documented recovery report](docs/recovery-archive.md).
 See [development setup and CLI examples](docs/development.md).
 The [roadmap](docs/roadmap.md) gives the implementation order and acceptance checks.
+
+Passing Windows CI runs on `main` publish a portable x64 preview in the
+[Actions artifacts](https://github.com/seangoozey/simulacrum/actions).
+See the [file-only quickstart](docs/quickstart.md) for a first run.
