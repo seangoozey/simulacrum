@@ -94,9 +94,10 @@ verification occur before the recovery timer starts.
 
 The recovery tests inject intermittent failures, long bad regions, a stalled
 worker, a disconnect, and a torn checkpoint. The prototype isolates late
-reads in a worker thread and has no physical device or kernel cancellation
-integration. Reboot testing in a disposable Windows VM remains a separate
-acceptance check.
+reads in a worker thread. On Windows it requests cancellation of pending
+synchronous I/O when a read times out. A driver can leave I/O pending, so
+the job stops and the abandoned worker cannot publish any bytes. Reboot
+testing in a disposable Windows VM remains a separate acceptance check.
 
 ```powershell
 cargo fmt --check
