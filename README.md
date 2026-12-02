@@ -25,5 +25,5 @@ Compressed packaging must preserve an independently documented recovery path.
 
 ## Development
 
-See [development setup](docs/development.md). This repository currently contains
-project requirements and setup documentation; the imaging engine is not implemented.
+The first prototype converts between raw disk files and standalone dynamic VHDX.
+See [development setup and CLI examples](docs/development.md).

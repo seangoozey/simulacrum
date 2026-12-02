@@ -42,5 +42,36 @@ authentication or push failures explicitly. Do not commit secrets, generated
 build output, or large disk images. Store small deterministic archive fixtures
 under version control when format implementation begins.
 
-Once a Cargo workspace exists, routine checks should include cargo fmt --check,
-cargo clippy, and cargo test, with Windows CI and archive compatibility checks.
+## File-only prototype
+
+Use a stable Rust toolchain at version 1.96 or later. The CLI works with
+regular files and requires an output filesystem that supports hard links, such
+as NTFS. Keep input files unchanged during conversion. Each conversion verifies
+the logical bytes before publishing its output and refuses to replace an
+existing file. The prototype writes standalone dynamic VHDX with 512-byte
+logical sectors. It has no physical disk or partition editing commands.
+
+```powershell
+cargo run --locked -- image tests/fixtures/bench-fat12.raw bench.vhdx
+cargo run --locked -- verify tests/fixtures/bench-fat12.raw bench.vhdx
+cargo run --locked -- restore bench.vhdx restored.raw
+```
+
+The regression fixtures are a synthetic 3 MiB MBR disk with one FAT12 partition
+and its standalone VHDX counterpart. The volume contains `RECOVER.TXT` with a
+known payload. Keep the checked-in VHDX unchanged so future builds restore the
+same archive. Windows CI tests restoration and attempts a native, read-only
+mount of a freshly generated fixture. To repeat the native check, use an
+elevated PowerShell session:
+
+```powershell
+./tests/windows-mount.ps1 -ImagePath bench.vhdx
+```
+
+7-Zip can also recover `RECOVER.TXT` independently from the VHDX.
+
+```powershell
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+```

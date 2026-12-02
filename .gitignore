@@ -4,3 +4,5 @@
 *.raw
 *.img
 *.dmp
+!/tests/fixtures/bench-fat12.raw
+!/tests/fixtures/bench-fat12.vhdx
