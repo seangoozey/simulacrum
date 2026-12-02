@@ -10,5 +10,9 @@ failure. Do not claim remote synchronization until the push succeeds.
 Archive recoverability is permanent: retain all released format readers and
 compatibility fixtures. Do not require existing archives to be converted.
 
+For physical-disk imaging or cloning changes, follow docs/recovery.md.
+Exercise read errors, hangs, and disconnects with a simulated source before
+trying the recovery logic on hardware.
+
 Do not perform physical-disk writes without explicit authorization for the
 specific disposable target. Development authorization alone is insufficient.

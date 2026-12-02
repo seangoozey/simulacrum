@@ -6,6 +6,8 @@ A Windows-native disk imaging and cloning utility for repair benches.
 
 - Disk to archived image, archived image to disk, and direct disk cloning.
 - Robust device arrival, removal, and identity validation during hot swapping.
+- [Fault-resistant recovery](docs/recovery.md) for failing disks, with bounded
+  retries, durable progress, and explicit reporting of missing data.
 - Raw copying and allocation-aware copying; GPT and MBR support.
 - Integrity verification, explicit read-error reporting, and cancellation.
 - No scheduling, incremental backups, accounts, or network dependency.

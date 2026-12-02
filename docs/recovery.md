@@ -1,0 +1,61 @@
+# Recovery from failing disks
+
+Physical-disk imaging and cloning must recover as much data as practical
+within an operator-controlled time budget. Healthy disks and failing disks
+use the same rules for tracking completed and missing data. These requirements
+apply to the future physical-disk engine.
+
+## Read strategy
+
+- Read the easy regions first in large blocks. A small retry allowance can
+  recover a transient failure. When errors cluster or reads stall, defer the
+  region and increase the skip distance within a bounded range. Record skipped
+  space as deferred so it can be revisited.
+- Return to deferred regions in later passes. Narrow failed ranges with
+  smaller reads and retry selected sectors under per-region and overall
+  budgets. A run of thousands of failures must not consume the full per-sector
+  retry allowance before the engine moves on.
+- Track recently recovered bytes and time without progress. Pause or stop
+  expensive probing when the configured budget or no-progress threshold is
+  reached. Let the operator inspect progress and choose whether to continue.
+  Set numerical defaults after measuring simulated failures and disposable
+  hardware.
+
+## Hangs, removal, and restart
+
+- Distinguish a data read error from a stalled request, disconnect, or lost
+  controller. Drive disappearance pauses the affected job. Keep pending ranges
+  eligible for recovery and avoid submitting repeated I/O to the stale handle.
+- Isolate device I/O from the user interface and job supervision. Request
+  cancellation when a deadline expires, and expect a driver may leave the
+  operation pending. Contain outstanding work and prevent late I/O from
+  updating a resumed job. If Windows cannot make the device available again,
+  preserve the job and report that reconnecting the hardware may be necessary.
+- Persist a versioned range map and job identity on healthy storage. A range
+  becomes durably recovered only after its output is durably written. Resume
+  after cancellation, removal, or process restart from the last valid
+  checkpoint. Save enough state to avoid retrying a known failing range first
+  after a reconnect.
+- Reopen and verify device identity and geometry before resuming. A reused
+  disk number or matching capacity is insufficient. If identity is ambiguous,
+  pause for operator review. Revalidate a physical destination before writing.
+
+## Output and verification
+
+Keep recovered, deferred, and unreadable ranges distinguishable. An image or
+clone with gaps must report partial recovery and identify the affected ranges.
+Any placeholders in an image must be distinguishable from recovered data
+through durable, documented metadata. Successful container verification does
+not establish that every source sector was recovered.
+
+## Acceptance tests
+
+Use a simulated source to exercise intermittent read errors, long contiguous
+failure ranges, stalled requests that ignore cancellation, unplug and reconnect,
+a different disk reusing the same number, and a process crash between writing
+data and checkpointing it. Verify that the job continues past damaged regions,
+preserves recovered bytes across restarts, and reports gaps accurately.
+
+References for implementation include the
+[GNU ddrescue recovery algorithm](https://www.gnu.org/software/ddrescue/manual/ddrescue_manual.html)
+and [Windows I/O cancellation behavior](https://learn.microsoft.com/en-us/windows/win32/api/ioapiset/nf-ioapiset-cancelioex).
