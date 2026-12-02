@@ -103,3 +103,16 @@ cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
+
+## Read-only Windows disk inventory
+
+```powershell
+cargo run --locked -- disks
+```
+
+The command lists currently present disk interfaces, disk numbers, sizes,
+logical sector sizes, and models. It requests device metadata without reading
+sectors. Disk numbers are temporary. A reported descriptor fingerprint is
+advisory, and duplicate or missing identifying metadata is flagged. An
+incomplete metadata scan returns exit code 3 and prints the devices it could
+query. Recovery still takes raw files as its source.

@@ -4,7 +4,7 @@ use std::{env, io, path::Path, process::ExitCode, time::Duration};
 
 use virtdisk::{Image, ImageFormat, compare_images, convert_image};
 
-const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]";
+const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum disks (Windows)";
 
 fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     match command {
@@ -41,6 +41,33 @@ fn main() -> ExitCode {
     if args.len() == 1 && matches!(args[0].to_str(), Some("--help" | "-h")) {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
+    }
+    #[cfg(windows)]
+    if args.len() == 1 && args[0] == "disks" {
+        return match simulacrum::windows_disks::inventory() {
+            Ok(inventory) => {
+                for disk in inventory.disks {
+                    let model = disk.model.as_deref().unwrap_or("unknown model");
+                    let identity = disk.fingerprint.map_or("unavailable", |_| "reported");
+                    println!(
+                        "Disk {}: {model:?}, {} bytes, {}-byte sectors, bus {}, identity {identity}",
+                        disk.number, disk.bytes, disk.sector_bytes, disk.bus_type
+                    );
+                }
+                for error in &inventory.unavailable {
+                    eprintln!("Disk metadata unavailable: {error}");
+                }
+                if inventory.unavailable.is_empty() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::from(3)
+                }
+            }
+            Err(error) => {
+                eprintln!("simulacrum disks: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     if let [command, source, directory, rest @ ..] = args.as_slice()
         && let Some(command @ ("recover" | "recover-retry")) = command.to_str()
