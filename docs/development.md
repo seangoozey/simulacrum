@@ -108,6 +108,7 @@ cargo test --locked
 
 ```powershell
 cargo run --locked -- disks
+cargo run --locked -- watch-disks 60
 ```
 
 The command lists currently present disk interfaces, disk numbers, sizes,
@@ -116,3 +117,8 @@ sectors. Disk numbers are temporary. A reported descriptor fingerprint is
 advisory, and duplicate or missing identifying metadata is flagged. An
 incomplete metadata scan returns exit code 3 and prints the devices it could
 query. Recovery still takes raw files as its source.
+
+The watcher uses Windows Plug and Play notifications for arrival and removal.
+Windows CI attaches and detaches a read-only VHDX to exercise these
+notifications. An event queue overflow signals that the inventory needs to
+be refreshed.

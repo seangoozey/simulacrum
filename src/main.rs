@@ -4,7 +4,7 @@ use std::{env, io, path::Path, process::ExitCode, time::Duration};
 
 use virtdisk::{Image, ImageFormat, compare_images, convert_image};
 
-const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum disks (Windows)";
+const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum disks (Windows)\n  simulacrum watch-disks <seconds> (Windows)";
 
 fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     match command {
@@ -36,11 +36,54 @@ fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     }
 }
 
+#[cfg(windows)]
+fn watch_disks(seconds: u64) -> io::Result<()> {
+    use simulacrum::windows_disks::{DiskEvents, interface_paths};
+    use std::{io::Write, time::Instant};
+
+    let events = DiskEvents::register()?;
+    println!(
+        "Watching {} present disk interfaces.",
+        interface_paths()?.len()
+    );
+    io::stdout().flush()?;
+    let started = Instant::now();
+    let limit = Duration::from_secs(seconds);
+    while let Some(event) = events.next(limit.saturating_sub(started.elapsed()))? {
+        println!("{event:?}");
+        io::stdout().flush()?;
+        if started.elapsed() >= limit {
+            break;
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.len() == 1 && matches!(args[0].to_str(), Some("--help" | "-h")) {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
+    }
+    #[cfg(windows)]
+    if let [command, seconds] = args.as_slice()
+        && command == "watch-disks"
+    {
+        let Some(seconds) = seconds
+            .to_str()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|&n| n > 0)
+        else {
+            eprintln!("Watch time must be a positive integer number of seconds.");
+            return ExitCode::from(2);
+        };
+        return match watch_disks(seconds) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("simulacrum watch-disks: {error}");
+                ExitCode::FAILURE
+            }
+        };
     }
     #[cfg(windows)]
     if args.len() == 1 && args[0] == "disks" {

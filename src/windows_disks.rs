@@ -1,5 +1,8 @@
 //! Read-only inventory using Configuration Manager and storage metadata.
 
+mod notifications;
+pub use notifications::{DiskEvent, DiskEvents};
+
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
