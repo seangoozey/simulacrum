@@ -172,3 +172,22 @@ SHA-256. Restore publishes a new raw file only after the staged copy passes
 those checks and refuses to replace an existing path. For partial archives,
 pass `--allow-partial` to restore. A verified partial archive or partial
 restore returns exit code 3, and the archive report identifies the gaps.
+
+## Experimental Windows disk restore
+
+Use a complete recovery archive with a recorded logical sector size. An
+elevated Windows terminal can restore it to an offline, writable target
+with exactly the same byte capacity and sector size. Inspect the current
+disk number and fingerprint with `disks --identity` and verify the target
+before explicitly authorizing its overwrite.
+
+```powershell
+cargo run --locked -- restore-disk bench-archive <target-number> <target-fingerprint> --overwrite-target
+```
+
+The target stays offline. The command refuses boot, system, and clustered
+disks and the disks holding the archive. It verifies the archive before
+writing, then flushes and reads back the entire target. An interrupted
+restore may leave the target partially written. Keep it offline and use
+the verified archive again. This command does not resize partitions or
+test bootability.

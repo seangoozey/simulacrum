@@ -3,9 +3,12 @@
 mod location;
 mod notifications;
 mod source;
+mod target;
 pub use location::RecoveryLocation;
+pub(crate) use location::backing_disk;
 pub use notifications::{DiskEvent, DiskEvents};
 pub use source::WindowsDiskSource;
+pub use target::WindowsDiskTarget;
 
 use sha2::{Digest, Sha256};
 use std::{

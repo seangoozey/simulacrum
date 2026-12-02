@@ -99,18 +99,7 @@ impl WindowsDiskSource {
     }
 
     fn check_offline_or_read_only(&self) -> io::Result<()> {
-        let mut attributes = [0; size_of::<GET_DISK_ATTRIBUTES>()];
-        let count = control(
-            &self.device,
-            IOCTL_DISK_GET_DISK_ATTRIBUTES,
-            &[],
-            &mut attributes,
-        )?;
-        let start = offset_of!(GET_DISK_ATTRIBUTES, Attributes);
-        let raw = attributes[..count]
-            .get(start..start + 8)
-            .ok_or_else(|| invalid("short disk attributes response"))?;
-        let flags = u64::from_le_bytes(raw.try_into().expect("eight-byte attributes"));
+        let flags = disk_attributes(&self.device)?;
         if flags & (DISK_ATTRIBUTE_OFFLINE | DISK_ATTRIBUTE_READ_ONLY) != 0 {
             return Ok(());
         }
@@ -124,6 +113,18 @@ impl WindowsDiskSource {
             )),
         }
     }
+}
+
+pub(super) fn disk_attributes(device: &File) -> io::Result<u64> {
+    let mut attributes = [0; size_of::<GET_DISK_ATTRIBUTES>()];
+    let count = control(device, IOCTL_DISK_GET_DISK_ATTRIBUTES, &[], &mut attributes)?;
+    let start = offset_of!(GET_DISK_ATTRIBUTES, Attributes);
+    let raw = attributes[..count]
+        .get(start..start + 8)
+        .ok_or_else(|| invalid("short disk attributes response"))?;
+    Ok(u64::from_le_bytes(
+        raw.try_into().expect("eight-byte attributes"),
+    ))
 }
 
 fn classify(error: io::Error) -> ReadFailure {

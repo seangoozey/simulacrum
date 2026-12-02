@@ -54,3 +54,25 @@ jobs:
           } finally {
             Dismount-DiskImage -ImagePath $image
           }
+      - name: Restore to a disposable virtual disk
+        run: |
+          $raw = Join-Path $env:RUNNER_TEMP 'simulacrum-target-blank.raw'
+          $target = Join-Path $env:RUNNER_TEMP 'simulacrum-target-blank.vhdx'
+          $file = [IO.File]::Open($raw, [IO.FileMode]::CreateNew)
+          try { $file.SetLength(3MB) } finally { $file.Dispose() }
+          cargo +stable run --locked -- image $raw $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $mounted = Mount-DiskImage -ImagePath $target -Access ReadWrite -PassThru -ErrorAction Stop
+          try {
+            $disk = $mounted | Get-Disk -ErrorAction Stop
+            if (@($disk).Count -ne 1 -or $disk.Size -ne 3MB -or $disk.IsReadOnly -or $disk.IsBoot -or $disk.IsSystem) {
+              throw 'Expected a single writable, disposable 3 MiB target.'
+            }
+            Set-Disk -InputObject $disk -IsOffline $true -ErrorAction Stop
+            $env:SIMULACRUM_TEST_TARGET_NUMBER = [string]$disk.Number
+            $env:SIMULACRUM_TEST_TARGET_ARCHIVE = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-archive'
+            cargo +stable test --locked --lib restore_to_disposable_vhdx_target -- --ignored
+            if ($LASTEXITCODE -ne 0) { throw 'Disposable target restore verification failed.' }
+          } finally {
+            Dismount-DiskImage -ImagePath $target
+          }

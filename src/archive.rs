@@ -1,6 +1,7 @@
 //! Reader and verifier for versioned recovery archives.
 
 use crate::recovery::Range;
+use crate::transfer::{Geometry, RestoreTarget, copy_verified};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
@@ -227,13 +228,20 @@ impl Manifest {
 pub struct Archive {
     manifest: Manifest,
     image: Image,
+    #[cfg(windows)]
+    report_file: File,
+    #[cfg(windows)]
+    image_file: File,
 }
 
 impl Archive {
     pub fn open(directory: &Path) -> io::Result<Self> {
-        let report = File::open(directory.join("recovery.tsv"))?;
-        let manifest = Manifest::read(&mut BufReader::new(report))?;
-        let image = Image::open(directory.join(manifest.name), Some(manifest.format))?;
+        let report_file = archive_file(&directory.join("recovery.tsv"))?;
+        let manifest = Manifest::read(&mut BufReader::new(&report_file))?;
+        let path = directory.join(manifest.name);
+        #[cfg(windows)]
+        let image_file = archive_file(&path)?;
+        let image = Image::open(path, Some(manifest.format))?;
         if image.len() != manifest.size
             || (manifest.format == ImageFormat::Vhdx
                 && image
@@ -245,7 +253,14 @@ impl Archive {
         {
             return Err(invalid("archive image geometry does not match the report"));
         }
-        Ok(Self { manifest, image })
+        Ok(Self {
+            manifest,
+            image,
+            #[cfg(windows)]
+            report_file,
+            #[cfg(windows)]
+            image_file,
+        })
     }
 
     pub fn is_complete(&self) -> bool {
@@ -262,6 +277,36 @@ impl Archive {
 
     pub fn verify(&self) -> io::Result<()> {
         self.manifest.verify(&self.image)
+    }
+
+    pub fn complete_geometry(&self) -> io::Result<Geometry> {
+        if !self.is_complete() {
+            return Err(invalid("physical restore requires a complete archive"));
+        }
+        let sector = self
+            .manifest
+            .sector
+            .ok_or_else(|| invalid("archive does not record its sector size"))?;
+        Ok(Geometry {
+            bytes: self.manifest.size,
+            sector_bytes: sector as u32,
+        })
+    }
+
+    #[cfg(windows)]
+    pub fn backing_disks(&self) -> io::Result<[u32; 2]> {
+        use crate::windows_disks::backing_disk;
+        Ok([
+            backing_disk(&self.report_file)?,
+            backing_disk(&self.image_file)?,
+        ])
+    }
+
+    pub fn restore_to_disk(&self, target: &mut impl RestoreTarget) -> io::Result<()> {
+        let geometry = self.complete_geometry()?;
+        self.verify()?;
+        copy_verified(&self.image, geometry, target, Some(self.manifest.digest))
+            .map_err(io::Error::other)
     }
 
     /// Restore a verified raw file without replacing an existing path.
@@ -294,4 +339,19 @@ impl Archive {
         File::open(parent)?.sync_all()?;
         Ok(())
     }
+}
+
+fn archive_file(path: &Path) -> io::Result<File> {
+    if !fs::symlink_metadata(path)?.file_type().is_file() {
+        return Err(invalid("archive must contain ordinary files"));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        options.share_mode(FILE_SHARE_READ);
+    }
+    options.open(path)
 }

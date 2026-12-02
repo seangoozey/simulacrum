@@ -125,6 +125,26 @@ pub(crate) fn is_reparse(metadata: &fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
+pub(crate) fn backing_disk(file: &File) -> io::Result<u32> {
+    let path = guid_path(file)?;
+    let volume = OpenOptions::new()
+        .access_mode(0)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(OsString::from_wide(volume_prefix(&path)?))?;
+    let number = single_extent_disk(&volume)?;
+    let current = inventory()?;
+    let mut matches = current.disks.iter().filter(|disk| disk.number == number);
+    let Some(disk) = matches.next() else {
+        return Err(invalid("archive backing disk could not be resolved"));
+    };
+    if matches.next().is_some() || !direct_bus(disk.bus_type) {
+        return Err(invalid(
+            "archive must be stored on one directly attached disk",
+        ));
+    }
+    Ok(number)
+}
+
 fn guid_path(file: &File) -> io::Result<Vec<u16>> {
     let mut buffer = vec![0u16; 32_768];
     // SAFETY: output holds the specified number of UTF-16 code units and

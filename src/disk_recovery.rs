@@ -1,7 +1,8 @@
 use crate::{file_recovery, recovery_duration, recovery_exit};
 use simulacrum::{
+    archive::Archive,
     recovery::{FileJob, Limits},
-    windows_disks::{RecoveryLocation, WindowsDiskSource, inventory},
+    windows_disks::{RecoveryLocation, WindowsDiskSource, WindowsDiskTarget, inventory},
 };
 use std::{ffi::OsString, io, path::Path, process::ExitCode, time::Duration};
 
@@ -34,6 +35,44 @@ fn fingerprint(text: &str) -> Option<[u8; 32]> {
         *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).ok()?;
     }
     Some(id)
+}
+
+pub fn restore_command(args: &[OsString]) -> ExitCode {
+    let [archive, number, identifier, authorization] = args else {
+        eprintln!(
+            "Usage: restore-disk <archive-directory> <disk-number> <fingerprint> --overwrite-target"
+        );
+        return ExitCode::from(2);
+    };
+    if authorization != "--overwrite-target" {
+        eprintln!("Physical restore needs explicit --overwrite-target authorization.");
+        return ExitCode::from(2);
+    }
+    let Some(number) = number.to_str().and_then(|value| value.parse::<u32>().ok()) else {
+        eprintln!("Specify a valid Windows target disk number.");
+        return ExitCode::from(2);
+    };
+    let Some(identifier) = identifier.to_str().and_then(fingerprint) else {
+        eprintln!("Specify the 64-digit target fingerprint from disks --identity.");
+        return ExitCode::from(2);
+    };
+    recovery_exit(
+        "restore-disk",
+        restore(Path::new(archive), number, identifier).map(|()| true),
+    )
+}
+
+fn restore(directory: &Path, number: u32, identity: [u8; 32]) -> io::Result<()> {
+    let archive = Archive::open(directory)?;
+    let geometry = archive.complete_geometry()?;
+    let protected = archive.backing_disks()?;
+    let mut target = WindowsDiskTarget::open(number, identity, geometry, &protected)?;
+    archive.restore_to_disk(&mut target)?;
+    println!(
+        "Restored, flushed and verified {} bytes on offline disk {number}.",
+        geometry.bytes
+    );
+    Ok(())
 }
 
 pub fn command(command: &str, args: &[OsString]) -> ExitCode {
