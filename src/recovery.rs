@@ -1,4 +1,4 @@
-//! Recovery policy and durable storage for file-backed rescue jobs.
+//! Recovery policy and durable storage for image and direct disk recovery.
 
 mod journal;
 mod monitored;
@@ -151,10 +151,9 @@ pub fn recover(
         sector_bytes,
         block_bytes,
         max_skip_bytes,
-        retry_reads_per_region,
-        mut retry_reads,
         max_elapsed,
         max_without_progress,
+        ..
     } = limits;
     if sector_bytes == 0
         || !job.size().is_multiple_of(sector_bytes)
@@ -212,56 +211,123 @@ pub fn recover(
         }
     }
 
-    // Refine failed blocks down toward individual sectors. Use a bounded
-    // number of probes per gap as well as a global retry budget.
-    for gap in job.eligible() {
-        let mut cursor = gap.offset;
+    retry_pass(job, source, limits, &mut buffer, start, last_progress)
+}
+
+fn retry_order(ranges: Vec<Range>, position: u64) -> impl Iterator<Item = Range> {
+    let mut later = Vec::new();
+    let mut earlier = Vec::new();
+    for range in ranges {
+        if range.end() <= position {
+            earlier.push(range);
+        } else if range.offset >= position {
+            later.push(range);
+        } else {
+            earlier.push(Range {
+                offset: range.offset,
+                len: position - range.offset,
+            });
+            later.push(Range {
+                offset: position,
+                len: range.end() - position,
+            });
+        }
+    }
+    later.into_iter().chain(earlier)
+}
+
+fn split(range: Range, sector_bytes: u64, queue: &mut VecDeque<Range>) {
+    let left = (range.len / sector_bytes / 2) * sector_bytes;
+    queue.push_front(Range {
+        offset: range.offset + left,
+        len: range.len - left,
+    });
+    queue.push_front(Range {
+        offset: range.offset,
+        len: left,
+    });
+}
+
+fn retry_pass(
+    job: &mut JournalJob<impl RecoveryOutput>,
+    source: &mut impl Source,
+    limits: Limits,
+    buffer: &mut [u8],
+    start: Instant,
+    mut last_progress: Instant,
+) -> io::Result<Report> {
+    let mut retry_reads = limits.retry_reads;
+    let mut next_region = job.retry_cursor();
+    let timed_out = |last: Instant| {
+        start.elapsed() >= limits.max_elapsed || last.elapsed() >= limits.max_without_progress
+    };
+
+    // Prefer ranges that have not failed at single-sector granularity.
+    // Stored coarse failures are split without repeating the same reads.
+    for gap in retry_order(job.unprobed(), next_region) {
+        let mut offset = gap.offset;
         let mut queued = VecDeque::new();
-        for _ in 0..retry_reads_per_region {
-            if start.elapsed() >= max_elapsed || last_progress.elapsed() >= max_without_progress {
+        let mut region_reads = 0;
+        while retry_reads > 0 && region_reads < limits.retry_reads_per_region {
+            if timed_out(last_progress) {
+                job.move_retry_cursor(next_region)?;
                 return Ok(job.report(Stop::TimeLimit));
-            }
-            if retry_reads == 0 {
-                break;
             }
             let range = if let Some(range) = queued.pop_front() {
                 range
-            } else if cursor < gap.end() {
+            } else if offset < gap.end() {
                 let range = Range {
-                    offset: cursor,
-                    len: block_bytes.min(gap.end() - cursor),
+                    offset,
+                    len: limits.block_bytes.min(gap.end() - offset),
                 };
-                cursor = range.end();
+                offset = range.end();
+                next_region = offset;
                 range
             } else {
                 break;
             };
+            let single_sector = range.len == limits.sector_bytes;
+            if !single_sector && job.failed_probe(range) {
+                split(range, limits.sector_bytes, &mut queued);
+                continue;
+            }
+            region_reads += 1;
             retry_reads -= 1;
-            let single_sector = range.len == sector_bytes;
+            match attempt(job, source, range, buffer, Pass::Retry { single_sector })? {
+                Attempt::Saved => last_progress = Instant::now(),
+                Attempt::Media if single_sector => {}
+                Attempt::Media => split(range, limits.sector_bytes, &mut queued),
+                Attempt::Unavailable(kind) => return Ok(job.report(Stop::Unavailable(kind))),
+            }
+        }
+        job.move_retry_cursor(next_region)?;
+        if retry_reads == 0 {
+            break;
+        }
+    }
+
+    // Once all eligible ranges have been classified, spend any remaining
+    // budget rotating through individually failed sectors, at most once each.
+    if retry_reads > 0 && job.unprobed().is_empty() {
+        let count = retry_reads.min(limits.retry_reads_per_region);
+        for range in retry_order(job.known_bad(), job.retry_cursor()).take(count) {
+            if timed_out(last_progress) {
+                return Ok(job.report(Stop::TimeLimit));
+            }
             match attempt(
                 job,
                 source,
                 range,
-                &mut buffer,
-                Pass::Retry { single_sector },
+                buffer,
+                Pass::Retry {
+                    single_sector: true,
+                },
             )? {
                 Attempt::Saved => last_progress = Instant::now(),
-                Attempt::Media if single_sector => {}
-                Attempt::Media => {
-                    let left = (range.len / sector_bytes / 2) * sector_bytes;
-                    queued.push_front(Range {
-                        offset: range.offset + left,
-                        len: range.len - left,
-                    });
-                    queued.push_front(Range {
-                        offset: range.offset,
-                        len: left,
-                    });
-                }
-                Attempt::Unavailable(kind) => {
-                    return Ok(job.report(Stop::Unavailable(kind)));
-                }
+                Attempt::Media => {}
+                Attempt::Unavailable(kind) => return Ok(job.report(Stop::Unavailable(kind))),
             }
+            job.move_retry_cursor(range.end())?;
         }
     }
     Ok(job.report(Stop::Incomplete))

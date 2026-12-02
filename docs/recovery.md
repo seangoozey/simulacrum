@@ -15,6 +15,9 @@ apply to the future physical-disk engine.
   smaller reads and retry selected sectors under per-region and overall
   budgets. A run of thousands of failures must not consume the full per-sector
   retry allowance before the engine moves on.
+- Persist retry position and coarse media errors. After a restart, continue
+  around the disk and split known failed blocks into smaller probes. Prioritize
+  sectors without an individual read result before retrying known bad sectors.
 - Track recently recovered bytes and time without progress. Pause or stop
   expensive probing when the configured budget or no-progress threshold is
   reached. Let the operator inspect progress and choose whether to continue.

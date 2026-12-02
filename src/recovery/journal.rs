@@ -2,7 +2,7 @@ use super::{Range, Report, Stop, gaps};
 use crate::transfer::RestoreTarget;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{self, Read, Seek, SeekFrom, Write},
     path::Path,
@@ -20,6 +20,7 @@ const SUSPECT: u8 = 4;
 const CLEAR_SUSPECT: u8 = 5;
 const DEFER: u8 = 6;
 const BAD_SECTOR: u8 = 7;
+const RETRY_CURSOR: u8 = 8;
 
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
@@ -167,6 +168,8 @@ pub struct JournalJob<T: RecoveryOutput> {
     suspect: BTreeMap<u64, Range>,
     deferred: BTreeMap<u64, Range>,
     unreadable: BTreeMap<u64, Range>,
+    failed_probes: BTreeSet<(u64, u64)>,
+    retry_cursor: u64,
     pending: Option<Range>,
     journal_failed: bool,
 }
@@ -343,6 +346,8 @@ impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
         self.suspect.clear();
         self.deferred.clear();
         self.unreadable.clear();
+        self.failed_probes.clear();
+        self.retry_cursor = 0;
         self.pending = None;
         self.replay(false)?;
         if !self.report(Stop::Incomplete).missing.is_empty() {
@@ -365,6 +370,8 @@ impl<T: RecoveryOutput> JournalJob<T> {
             suspect: BTreeMap::new(),
             deferred: BTreeMap::new(),
             unreadable: BTreeMap::new(),
+            failed_probes: BTreeSet::new(),
+            retry_cursor: 0,
             pending: None,
             journal_failed: false,
         }
@@ -474,7 +481,10 @@ impl<T: RecoveryOutput> JournalJob<T> {
                     }
                     self.remember_saved(range);
                 }
-                FINISHED if self.pending == Some(range) => self.pending = None,
+                FINISHED if self.pending == Some(range) => {
+                    self.failed_probes.insert((range.offset, range.len));
+                    self.pending = None;
+                }
                 BAD_SECTOR
                     if self.pending == Some(range)
                         && self
@@ -497,6 +507,14 @@ impl<T: RecoveryOutput> JournalJob<T> {
                     if self.pending.is_none() && range == (Range { offset: 0, len: 0 }) =>
                 {
                     self.suspect.clear();
+                }
+                RETRY_CURSOR
+                    if self.pending.is_none()
+                        && range.len == 0
+                        && range.offset < self.size
+                        && self.range_aligned(range) =>
+                {
+                    self.retry_cursor = range.offset;
                 }
                 _ => return Err(invalid("invalid recovery journal state transition")),
             }
@@ -554,6 +572,8 @@ impl<T: RecoveryOutput> JournalJob<T> {
         self.append(kind, range, [0; 32])?;
         if bad_sector {
             self.unreadable.insert(range.offset, range);
+        } else {
+            self.failed_probes.insert((range.offset, range.len));
         }
         self.pending = None;
         Ok(())
@@ -586,11 +606,44 @@ impl<T: RecoveryOutput> JournalJob<T> {
         Ok(())
     }
 
-    pub(super) fn eligible(&self) -> Vec<Range> {
+    pub(super) fn unprobed(&self) -> Vec<Range> {
         gaps(
             self.size,
-            self.saved.values().chain(self.suspect.values()).copied(),
+            self.saved
+                .values()
+                .chain(self.suspect.values())
+                .chain(self.unreadable.values())
+                .copied(),
         )
+    }
+
+    pub(super) fn known_bad(&self) -> Vec<Range> {
+        self.unreadable
+            .values()
+            .filter(|&&range| !Self::overlaps(&self.suspect, range))
+            .copied()
+            .collect()
+    }
+
+    pub(super) fn failed_probe(&self, range: Range) -> bool {
+        self.failed_probes.contains(&(range.offset, range.len))
+    }
+
+    pub(super) fn retry_cursor(&self) -> u64 {
+        self.retry_cursor
+    }
+
+    pub(super) fn move_retry_cursor(&mut self, offset: u64) -> io::Result<()> {
+        let offset = if offset == self.size { 0 } else { offset };
+        if offset != self.retry_cursor {
+            let position = Range { offset, len: 0 };
+            if self.pending.is_some() || offset >= self.size || !self.range_aligned(position) {
+                return Err(invalid("invalid retry cursor"));
+            }
+            self.append(RETRY_CURSOR, position, [0; 32])?;
+            self.retry_cursor = offset;
+        }
+        Ok(())
     }
 
     pub(super) fn unswept(&self) -> Vec<Range> {

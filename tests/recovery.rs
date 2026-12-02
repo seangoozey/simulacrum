@@ -524,3 +524,45 @@ fn journaled_clone_resumes_and_rejects_changed_targets_without_writing() {
     job.verify_target().unwrap();
     assert_eq!(*storage.lock().unwrap(), source.bytes);
 }
+
+#[test]
+fn one_retry_per_run_still_reaches_later_sectors_and_refines_coarse_failures() {
+    use std::collections::BTreeSet;
+
+    struct MostlyUnreadable {
+        probes: Vec<(u64, u64)>,
+    }
+    impl Source for MostlyUnreadable {
+        fn read(&mut self, offset: u64, bytes: &mut [u8]) -> Result<(), ReadFailure> {
+            self.probes.push((offset, bytes.len() as u64));
+            if offset == 13 * 512 && bytes.len() == 512 {
+                bytes.fill(99);
+                Ok(())
+            } else {
+                Err(ReadFailure::Media)
+            }
+        }
+    }
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let mut source = MostlyUnreadable { probes: Vec::new() };
+    let mut limits = limits();
+    let open = || FileJob::open(&directory, 16 * 512, [9; 32]).unwrap();
+    limits.retry_reads = 0;
+    recover(&mut open(), &mut source, limits).unwrap();
+    source.probes.clear();
+    limits.retry_reads = 1;
+    limits.retry_reads_per_region = 1;
+    for _ in 0..40 {
+        let report = recover(&mut open(), &mut source, limits).unwrap();
+        if report.recovered_bytes != 0 {
+            assert_eq!(report.recovered_bytes, 512);
+            assert!(source.probes.contains(&(13 * 512, 512)));
+            let coarse: Vec<_> = source.probes.iter().filter(|range| range.1 > 512).collect();
+            assert_eq!(coarse.len(), coarse.iter().collect::<BTreeSet<_>>().len());
+            return;
+        }
+    }
+    panic!("small retry budgets never reached the recoverable sector");
+}
