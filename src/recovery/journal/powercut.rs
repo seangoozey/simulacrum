@@ -37,8 +37,7 @@ fn prepare(root: &Path, cut: &str) -> ! {
     if cut == "initialize-output" {
         initialize_job(&job_path, |staged| {
             let output = File::create_new(staged.join("recovered.raw"))?;
-            output.set_len(SIZE)?;
-            output.sync_all()?;
+            initialize_output(&output, SIZE)?;
             ready(root, cut);
         })
         .unwrap();

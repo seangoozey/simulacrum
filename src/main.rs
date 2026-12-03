@@ -220,6 +220,10 @@ fn recovery_exit(command: &str, result: io::Result<bool>) -> ExitCode {
     match result {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(3),
+        Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+            eprintln!("simulacrum {command}: {error}");
+            ExitCode::from(3)
+        }
         Err(error) => {
             eprintln!("simulacrum {command}: {error}");
             ExitCode::FAILURE

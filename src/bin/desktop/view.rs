@@ -320,11 +320,18 @@ impl Desktop {
                     });
                 }
                 if pausing {
-                    muted(ui, "Pausing at the next checkpoint.");
+                    muted(ui, "Waiting for the current step to finish before pausing.");
                 }
                 return;
             }
             match &self.outcome {
+                Some(Ok(Outcome::PausedBeforeRecovery)) => {
+                    ui.colored_label(WARNING, RichText::new("Paused during validation").strong());
+                    muted(
+                        ui,
+                        "Start again with the same source and job folder when ready.",
+                    );
+                }
                 Some(Ok(Outcome::Job {
                     subject,
                     path,
@@ -477,22 +484,25 @@ fn size(bytes: u64) -> String {
 }
 
 fn display_progress(ui: &mut Ui, progress: Progress) {
-    let phase = match progress.phase {
-        RecoveryPhase::Sweep => "Reading reachable regions",
-        RecoveryPhase::Refine => "Checking smaller unread regions",
-        RecoveryPhase::RetryKnown => "Retrying unreadable sectors",
+    let (phase, action) = match progress.phase {
+        RecoveryPhase::HashSource => ("Fingerprinting raw source", "hashed"),
+        RecoveryPhase::VerifyOutput => ("Verifying saved blocks", "revalidated"),
+        RecoveryPhase::Sweep => ("Reading reachable regions", "committed"),
+        RecoveryPhase::Refine => ("Checking smaller unread regions", "committed"),
+        RecoveryPhase::RetryKnown => ("Retrying unreadable sectors", "committed"),
     };
+    let processed = progress.processed_bytes();
     muted(ui, &format!("{phase} at byte {}", progress.next_offset));
     ui.add(
-        egui::ProgressBar::new(progress.recovered_bytes as f32 / progress.total_bytes as f32)
+        egui::ProgressBar::new(processed as f32 / progress.total_bytes as f32)
             .fill(ACCENT)
             .show_percentage(),
     );
     muted(
         ui,
         &format!(
-            "{} of {} committed",
-            size(progress.recovered_bytes),
+            "{} of {} {action}",
+            size(processed),
             size(progress.total_bytes)
         ),
     );

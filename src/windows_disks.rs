@@ -175,11 +175,21 @@ fn probe_path(path: &Path) -> io::Result<Disk> {
     probe(&device)
 }
 
-fn control(device: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Result<usize> {
+pub(crate) fn control(
+    device: &File,
+    code: u32,
+    input: &[u8],
+    output: &mut [u8],
+) -> io::Result<usize> {
     let input_ptr = if input.is_empty() {
         ptr::null()
     } else {
         input.as_ptr().cast()
+    };
+    let output_ptr = if output.is_empty() {
+        ptr::null_mut()
+    } else {
+        output.as_mut_ptr().cast()
     };
     let mut returned = 0u32;
     // SAFETY: live synchronous device handle, bounded input/output buffers, and
@@ -190,7 +200,7 @@ fn control(device: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Res
             code,
             input_ptr,
             input.len() as u32,
-            output.as_mut_ptr().cast(),
+            output_ptr,
             output.len() as u32,
             &mut returned,
             ptr::null_mut(),
@@ -200,7 +210,7 @@ fn control(device: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Res
         return Err(io::Error::last_os_error());
     }
     if returned as usize > output.len() {
-        return Err(invalid("invalid disk metadata length"));
+        return Err(invalid("invalid I/O control response length"));
     }
     Ok(returned as usize)
 }

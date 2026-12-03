@@ -381,6 +381,51 @@ fn cli_reopens_job_and_rejects_changed_output() {
 }
 
 #[test]
+fn pause_during_validation_leaves_the_existing_job_unchanged() {
+    use simulacrum::{
+        operations::{RecoveryOptions, recover_raw_file},
+        recovery::RecoveryPhase,
+    };
+    use std::ops::ControlFlow;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let source =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/bench-fat12.raw");
+    let options = RecoveryOptions {
+        duration: Duration::from_secs(15),
+        retry_interrupted: false,
+    };
+    let attempt = recover_raw_file(&source, &directory, options, |_| ControlFlow::Break(()));
+    assert_eq!(attempt.unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert!(!directory.exists());
+
+    recover_raw_file(&source, &directory, options, |_| ControlFlow::Continue(())).unwrap();
+    let journal = directory.join("ranges.log");
+    OpenOptions::new()
+        .append(true)
+        .open(&journal)
+        .unwrap()
+        .write_all(&[2; 20])
+        .unwrap();
+    let before = fs::read(&journal).unwrap();
+    let interrupted = recover_raw_file(&source, &directory, options, |progress| {
+        if progress.phase == RecoveryPhase::VerifyOutput && progress.recovered_bytes > 0 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .unwrap_err();
+    assert_eq!(interrupted.kind(), io::ErrorKind::Interrupted);
+    assert_eq!(fs::read(&journal).unwrap(), before);
+    let resumed =
+        recover_raw_file(&source, &directory, options, |_| ControlFlow::Continue(())).unwrap();
+    assert_eq!(resumed.stop, Stop::Complete);
+    assert_eq!(fs::read(&journal).unwrap().len(), before.len() - 20);
+}
+
+#[test]
 fn salvage_exports_verified_blocks_without_changing_a_damaged_job() {
     use simulacrum::archive::Archive;
 

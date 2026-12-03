@@ -93,8 +93,9 @@ attempts. A read has its own deadline, and initial hashing and journal
 verification occur before the recovery timer starts.
 During recovery the CLI shows the current phase and committed byte count.
 In a Windows console, Ctrl+C requests a pause at the next checkpoint boundary.
-An in-progress read waits for its usual deadline. Run the same command again
-to continue.
+Raw source fingerprinting and checkpoint revalidation also report progress and
+can pause between blocks. An in-progress device read waits for its usual
+deadline. Run the same command again to continue.
 
 The recovery tests inject intermittent failures, long bad regions, a stalled
 worker, a disconnect, and a torn checkpoint. The prototype isolates late

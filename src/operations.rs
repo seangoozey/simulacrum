@@ -1,7 +1,8 @@
 //! High-level recovery workflows shared by the CLI and desktop.
 
 use crate::recovery::{
-    FileJob, Limits, MonitoredSource, Progress, ReadFailure, Report, Source, recover_with_progress,
+    FileJob, Limits, MonitoredSource, Progress, ReadFailure, RecoveryPhase, Report, Source,
+    recover_with_progress,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -9,7 +10,7 @@ use std::{
     io::{self, Read, Seek, SeekFrom},
     ops::ControlFlow,
     path::Path,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[derive(Clone, Copy)]
@@ -33,7 +34,7 @@ pub fn recover_raw_file(
     source: &Path,
     directory: &Path,
     options: RecoveryOptions,
-    observe: impl FnMut(Progress) -> ControlFlow<()>,
+    mut observe: impl FnMut(Progress) -> ControlFlow<()>,
 ) -> io::Result<Report> {
     if !fs::metadata(source)?.is_file() {
         return Err(io::Error::new(
@@ -62,9 +63,40 @@ pub fn recover_raw_file(
             "source length must be a nonzero multiple of 512 bytes",
         ));
     }
-    let mut identity = Sha256::new();
-    io::copy(&mut file, &mut identity)?;
-    let mut job = FileJob::open(directory, size, identity.finalize().into())?;
+    let started = Instant::now();
+    let mut hash = Sha256::new();
+    let mut hashed = 0;
+    {
+        let mut buffer = vec![0u8; 1024 * 1024];
+        let mut progress = preparation(RecoveryPhase::HashSource, size, started, &mut observe);
+        loop {
+            progress(hashed, 0)?;
+            let count = match file.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => count,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(error),
+            };
+            hash.update(&buffer[..count]);
+            hashed += count as u64;
+        }
+    }
+    if hashed != size {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "source file length changed while hashing",
+        ));
+    }
+    let mut verify = preparation(RecoveryPhase::VerifyOutput, size, started, &mut observe);
+    verify(0, 0)?;
+    let mut job = FileJob::open_checked_observed(
+        directory,
+        size,
+        limits.sector_bytes,
+        hash.finalize().into(),
+        |_| Ok(()),
+        verify,
+    )?;
     execute(
         &mut job,
         RawFile(file),
@@ -80,18 +112,27 @@ pub fn recover_windows_disk(
     fingerprint: [u8; 32],
     directory: &Path,
     options: RecoveryOptions,
-    observe: impl FnMut(Progress) -> ControlFlow<()>,
+    mut observe: impl FnMut(Progress) -> ControlFlow<()>,
 ) -> io::Result<Report> {
     use crate::windows_disks::{RecoveryLocation, WindowsDiskSource};
+    let started = Instant::now();
     let source = WindowsDiskSource::open(number, fingerprint, Duration::from_secs(10))?;
     let location = RecoveryLocation::check(directory, source.disk().number)?;
     let sector_bytes = u64::from(source.disk().sector_bytes);
-    let mut job = FileJob::open_checked(
+    let mut verify = preparation(
+        RecoveryPhase::VerifyOutput,
+        source.disk().bytes,
+        started,
+        &mut observe,
+    );
+    verify(0, 0)?;
+    let mut job = FileJob::open_checked_observed(
         location.job_path(),
         source.disk().bytes,
         sector_bytes,
         fingerprint,
         |file| location.check_opened_file(file),
+        verify,
     )?;
     let limits = Limits {
         max_elapsed: options.duration,
@@ -99,6 +140,31 @@ pub fn recover_windows_disk(
         ..Limits::default()
     };
     execute(&mut job, source, limits, options.retry_interrupted, observe)
+}
+
+fn preparation(
+    phase: RecoveryPhase,
+    total_bytes: u64,
+    started: Instant,
+    observe: &mut impl FnMut(Progress) -> ControlFlow<()>,
+) -> impl FnMut(u64, u64) -> io::Result<()> {
+    move |next_offset, recovered_bytes| {
+        if observe(Progress {
+            phase,
+            next_offset,
+            recovered_bytes,
+            total_bytes,
+            elapsed: started.elapsed(),
+        })
+        .is_break()
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "paused during source or checkpoint validation",
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn execute(

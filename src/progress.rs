@@ -35,15 +35,18 @@ impl ConsoleProgress {
             phase != current.phase
                 || current.elapsed.saturating_sub(elapsed) >= Duration::from_secs(1)
         }) {
-            let phase = match current.phase {
-                RecoveryPhase::Sweep => "Reading",
-                RecoveryPhase::Refine => "Refining",
-                RecoveryPhase::RetryKnown => "Retrying",
+            let (phase, action) = match current.phase {
+                RecoveryPhase::HashSource => ("Fingerprinting source", "Hashed"),
+                RecoveryPhase::VerifyOutput => ("Checking saved blocks", "Verified"),
+                RecoveryPhase::Sweep => ("Reading", "Recovered"),
+                RecoveryPhase::Refine => ("Refining", "Recovered"),
+                RecoveryPhase::RetryKnown => ("Retrying", "Recovered"),
             };
-            let percent = 100.0 * current.recovered_bytes as f64 / current.total_bytes as f64;
+            let processed = current.processed_bytes();
+            let percent = 100.0 * processed as f64 / current.total_bytes as f64;
             eprintln!(
-                "{phase} at byte {}. Recovered {} of {} bytes ({percent:.2}%).",
-                current.next_offset, current.recovered_bytes, current.total_bytes
+                "{phase} at byte {}. {action} {processed} of {} bytes ({percent:.2}%).",
+                current.next_offset, current.total_bytes
             );
             self.last = Some((current.phase, current.elapsed));
         }

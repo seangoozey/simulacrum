@@ -58,6 +58,9 @@ checkpoint. Treat power loss the same way.
   before publishing the job with one same-volume move. A crash before
   publication can leave a `.simulacrum-job-` staging folder. Start again using
   the original job path.
+- New working images use sparse allocation on filesystems that support it.
+  Untouched ranges read as zeros, and the journal still determines which bytes
+  were recovered. Available storage must cover the data the job actually saves.
 - Before submitting reads, record a bounded in-flight range or batch on
   healthy storage. After an unclean shutdown, treat that range as incomplete
   unless a valid checkpoint confirms it. Defer suspect reads until other

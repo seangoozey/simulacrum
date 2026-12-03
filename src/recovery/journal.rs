@@ -9,7 +9,7 @@ use std::{
 };
 
 mod initialize;
-use initialize::{create_checked, initialize_job, open_existing};
+use initialize::{create_checked, initialize_job, initialize_output, open_existing};
 
 #[cfg(test)]
 mod powercut;
@@ -214,13 +214,23 @@ impl JournalJob<File> {
         identity: [u8; 32],
         check: impl Fn(&File) -> io::Result<()>,
     ) -> io::Result<Self> {
+        Self::open_checked_observed(directory, size, sector, identity, check, |_, _| Ok(()))
+    }
+
+    pub(crate) fn open_checked_observed(
+        directory: &Path,
+        size: u64,
+        sector: u64,
+        identity: [u8; 32],
+        check: impl Fn(&File) -> io::Result<()>,
+        verify: impl FnMut(u64, u64) -> io::Result<()>,
+    ) -> io::Result<Self> {
         if !valid_geometry(size, sector) {
             return Err(invalid("invalid recovery source geometry"));
         }
         initialize_job(directory, |staged| {
             let output = create_checked(&staged.join("recovered.raw"), &check)?;
-            output.set_len(size)?;
-            output.sync_all()?;
+            initialize_output(&output, size)?;
             let mut journal = create_checked(&staged.join("ranges.log"), &check)?;
             Header::write(size, sector, identity, &mut journal)
         })?;
@@ -238,7 +248,7 @@ impl JournalJob<File> {
             ));
         }
         let mut job = Self::new(journal, output, size, Some(sector));
-        job.replay(Replay::Resume)?;
+        job.replay(Replay::Resume, verify)?;
         Ok(job)
     }
 
@@ -276,7 +286,7 @@ impl JournalJob<File> {
             return Err(invalid("recovery output size changed"));
         }
         let mut job = Self::new(journal, output, header.size, header.sector);
-        let damaged = job.replay(replay)?;
+        let damaged = job.replay(replay, |_, _| Ok(()))?;
         for range in &damaged {
             job.saved.remove(&range.offset);
             job.saved_bytes -= range.len;
@@ -338,7 +348,7 @@ impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
             verification: Vec::new(),
         };
         let mut job = Self::new(journal, output, size, Some(sector));
-        job.replay(Replay::Resume)?;
+        job.replay(Replay::Resume, |_, _| Ok(()))?;
         Ok(job)
     }
 
@@ -354,7 +364,7 @@ impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
         self.failed_probes.clear();
         self.retry_cursor = 0;
         self.pending = None;
-        self.replay(Replay::Verify)?;
+        self.replay(Replay::Verify, |_, _| Ok(()))?;
         if !self.report(Stop::Incomplete).missing.is_empty() {
             return Err(invalid(
                 "clone verification found uncommitted target ranges",
@@ -462,7 +472,11 @@ impl<T: RecoveryOutput> JournalJob<T> {
         Ok(())
     }
 
-    fn replay(&mut self, mode: Replay) -> io::Result<Vec<Range>> {
+    fn replay(
+        &mut self,
+        mode: Replay,
+        mut verify: impl FnMut(u64, u64) -> io::Result<()>,
+    ) -> io::Result<Vec<Range>> {
         let total = self.journal.metadata()?.len();
         let mut position = self.journal.stream_position()?;
         let mut record = [0; RECORD];
@@ -486,6 +500,7 @@ impl<T: RecoveryOutput> JournalJob<T> {
                     self.pending = Some(range);
                 }
                 SAVED if self.pending == Some(range) => {
+                    verify(range.offset, self.saved_bytes)?;
                     buffer.resize(range.len as usize, 0);
                     self.output.read_into(range.offset, &mut buffer)?;
                     if digest(&buffer) != record[17..49] {

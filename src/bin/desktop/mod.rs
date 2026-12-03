@@ -211,7 +211,15 @@ impl Desktop {
                         self.history_error = Some(error.to_string())
                     }
                     Ok(Event::Finished(result)) => {
-                        self.outcome = Some(result.map_err(|error| error.to_string()));
+                        self.outcome = Some(match result {
+                            Err(error)
+                                if active.stoppable
+                                    && error.kind() == io::ErrorKind::Interrupted =>
+                            {
+                                Ok(Outcome::PausedBeforeRecovery)
+                            }
+                            result => result.map_err(|error| error.to_string()),
+                        });
                         self.active = None;
                         break;
                     }

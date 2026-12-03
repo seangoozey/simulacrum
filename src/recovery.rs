@@ -79,6 +79,8 @@ pub enum Stop {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RecoveryPhase {
+    HashSource,
+    VerifyOutput,
     Sweep,
     Refine,
     RetryKnown,
@@ -91,6 +93,16 @@ pub struct Progress {
     pub recovered_bytes: u64,
     pub total_bytes: u64,
     pub elapsed: Duration,
+}
+
+impl Progress {
+    pub fn processed_bytes(self) -> u64 {
+        if self.phase == RecoveryPhase::HashSource {
+            self.next_offset
+        } else {
+            self.recovered_bytes
+        }
+    }
 }
 
 struct RecoveryClock {

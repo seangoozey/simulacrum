@@ -145,6 +145,7 @@ impl Action {
 }
 
 pub(super) enum Outcome {
+    PausedBeforeRecovery,
     Job {
         subject: String,
         path: PathBuf,
