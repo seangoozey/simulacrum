@@ -184,13 +184,9 @@ impl Desktop {
         }
     }
 
-    fn recovery_page(&mut self, ui: &mut Ui, native: &eframe::Frame) {
-        heading(
-            ui,
-            "Recover a disk",
-            "Copy readable data to a resumable job folder.",
-        );
+    fn recent_jobs(&mut self, ui: &mut Ui) {
         if !self.recent_jobs.is_empty() || self.history_error.is_some() {
+            ui.add_space(5.0);
             card(ui, |ui| {
                 ui.add_enabled_ui(self.active.is_none(), |ui| {
                     ui.collapsing(RichText::new("Recent jobs").strong(), |ui| {
@@ -218,7 +214,18 @@ impl Desktop {
                     });
                 });
             });
-            ui.add_space(8.0);
+        }
+    }
+
+    fn recovery_page(&mut self, ui: &mut Ui, native: &eframe::Frame) {
+        heading(
+            ui,
+            "Recover a disk",
+            "Copy readable data to a resumable job folder.",
+        );
+        let compact = ui.available_width() < 650.0;
+        if !compact {
+            self.recent_jobs(ui);
         }
         card(ui, |ui| {
             ui.add_enabled_ui(self.active.is_none(), |ui| {
@@ -265,6 +272,9 @@ impl Desktop {
                 }
             });
         });
+        if compact {
+            self.recent_jobs(ui);
+        }
     }
 
     fn settings_page(&mut self, ui: &mut Ui) {
