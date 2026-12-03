@@ -8,7 +8,7 @@ The [Simulacrum Bench Mockups in Canva](https://www.canva.com/design/DAHcp9NCDJw
 
 | Component | Visual specification |
 |---|---|
-| Shell | 1440 × 900 reference canvas, native Windows title bar, dark #172A31 app header with white name and a right-aligned Settings gear in the proposed design. The implemented header shows the package version. White 176 px rail with Recovery, Archives and Devices. Active entry uses mint #DCEFE8 and bold text. Add physical workflows when ready. |
+| Shell | 1381 × 864 Canva reference canvas, native Windows title bar, dark #172A31 app header with white name and a right-aligned Settings gear in the proposed design. The implemented header shows the package version. White 176 px rail with Recovery, Archives and Devices. Active entry uses mint #DCEFE8 and bold text. Add physical workflows when ready. |
 | Workspace | Pale #ECF1F2 background, 24 px inset, 16 px section spacing. White cards with #D2DEE0 1 px borders, 6 px corners and 16 px inset. Stack source above target at narrow widths. |
 | Type | Segoe UI or close substitute. 28 px page title, 16 px card heading, 14 px body, 12 px helper. #172A31 text, #42585F secondary. Tabular byte totals and monospace fingerprints, hashes, technical logs and offsets. |
 | Controls | Teal #0E6C60 primary button, outlined secondary, red #9B272B target-named overwrite. Center button text vertically. Disabled control with adjacent reason and visible keyboard focus. Segmented mode pickers, exceptional checkboxes off by default, uppercase-free field labels. |
@@ -116,4 +116,4 @@ Overall elapsed time is an optional per-job stop condition, off by default in th
 - Maintain independent labels for recovered coverage, integrity verification and verified bootability. Preserve missing ranges through partial export and restore.
 - Review layouts with healthy imaging, failing-source reconnect, ambiguous same-capacity disks and partial archive verify/restore. Real hardware and crash validation remain release gates.
 - The current mockup set includes the component sheet, core workspaces, active recovery and disk-coverage results, physical restore and clone, and all three Settings tabs.
-- Layout review at 1080 × 740 and 780 × 550 remains open for the Canva design. Verify centered button text, long paths, large numbers, keyboard traversal, and coverage status without relying on color alone. Allow advanced diagnostics on demand so the main surface stays readable.
+- Layout review in the running app at 1080 × 740 and 780 × 550 remains open. Verify centered button text, long paths, large numbers, keyboard traversal, and coverage status without relying on color alone. Update the affected Canva layouts and components when app testing reveals a design problem. Keep the larger Canva canvas.

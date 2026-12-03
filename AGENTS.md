@@ -24,11 +24,12 @@ to manage shared components, screens, controls, and user-visible states. Read th
 repository catalogue before changing a feature and assess both desktop and CLI
 workflows, including work that currently sits behind the CLI.
 
-Implement the Canva design as closely as practical. Adapt it for native Windows
-controls, supported window sizes, accessibility, and recovery safety. When the
-app needs a lasting UI change, update the affected Canva pages and shared
-components as part of the same work. Use the repository catalogue to record
-implementation status, intentional differences, and pending design updates.
+Implement the Canva design as closely as practical. When testing in the running
+app reveals a design that does not work for native Windows controls, supported
+window sizes, accessibility, or recovery safety, revise the affected Canva pages
+and shared components as part of the same work. Keep the larger 1381 × 864 Canva
+canvas. Use the repository catalogue to record implementation status and any
+pending design updates.
 
 Do a UI design pass before treating the feature as complete. Review the whole
 workflow and adjacent screens for clear hierarchy, readable layouts, consistent
