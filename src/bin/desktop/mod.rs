@@ -1,14 +1,16 @@
+mod history;
 mod tasks;
 mod view;
 
 use eframe::egui;
+use history::{History, VISIBLE_JOBS};
 use simulacrum::{
     operations::RecoveryOptions,
     recovery::Progress,
     windows_disks::{Disk, Inventory},
 };
 use std::{
-    io::Write,
+    io::{self, Write},
     path::PathBuf,
     sync::{atomic::Ordering, mpsc},
     time::Duration,
@@ -91,6 +93,10 @@ struct Desktop {
     active: Option<Active>,
     progress: Option<Progress>,
     outcome: Option<Result<Outcome, String>>,
+    history: Option<History>,
+    recent_jobs: Vec<PathBuf>,
+    history_load: Option<mpsc::Receiver<io::Result<Vec<PathBuf>>>>,
+    history_error: Option<String>,
     inventory: Vec<Disk>,
     scan_errors: Vec<String>,
     watch_error: Option<String>,
@@ -121,6 +127,10 @@ impl Desktop {
             active: None,
             progress: None,
             outcome: None,
+            history: None,
+            recent_jobs: Vec::new(),
+            history_load: None,
+            history_error: None,
             inventory: Vec::new(),
             scan_errors: Vec::new(),
             watch_error: None,
@@ -132,6 +142,13 @@ impl Desktop {
             smoke,
         };
         if desktop.smoke.is_none() {
+            desktop.history = History::local();
+            if let Some(history) = &desktop.history {
+                match tasks::load_history(history.clone(), context.clone()) {
+                    Ok(load) => desktop.history_load = Some(load),
+                    Err(error) => desktop.history_error = Some(error.to_string()),
+                }
+            }
             match DeviceWatch::start(send, context.clone()) {
                 Ok(watch) => desktop._watch = Some(watch),
                 Err(error) => desktop.watch_error = Some(error.to_string()),
@@ -155,10 +172,42 @@ impl Desktop {
     }
 
     fn pump(&mut self, context: &egui::Context) {
+        if let Some(load) = &self.history_load {
+            match load.try_recv() {
+                Ok(Ok(loaded)) => {
+                    self.history_load = None;
+                    for path in loaded {
+                        if self.recent_jobs.len() < VISIBLE_JOBS
+                            && !self.recent_jobs.contains(&path)
+                        {
+                            self.recent_jobs.push(path);
+                        }
+                    }
+                }
+                Ok(Err(error)) => {
+                    self.history_load = None;
+                    self.history_error = Some(error.to_string());
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.history_load = None;
+                    self.history_error = Some(String::from("Recent job loading stopped."));
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if let Some(active) = &self.active {
             loop {
                 match active.events.try_recv() {
                     Ok(Event::Progress(progress)) => self.progress = Some(progress),
+                    Ok(Event::Remembered(Ok(path))) => {
+                        self.recent_jobs.retain(|old| old != &path);
+                        self.recent_jobs.insert(0, path);
+                        self.recent_jobs.truncate(VISIBLE_JOBS);
+                        self.history_error = None;
+                    }
+                    Ok(Event::Remembered(Err(error))) => {
+                        self.history_error = Some(error.to_string())
+                    }
                     Ok(Event::Finished(result)) => {
                         self.outcome = Some(result.map_err(|error| error.to_string()));
                         self.active = None;
@@ -222,7 +271,7 @@ impl Desktop {
     fn start(&mut self, action: Action, context: &egui::Context) {
         self.outcome = None;
         self.progress = None;
-        match Active::start(action, context.clone()) {
+        match Active::start(action, context.clone(), self.history.clone()) {
             Ok(active) => self.active = Some(active),
             Err(error) => self.outcome = Some(Err(error.to_string())),
         }

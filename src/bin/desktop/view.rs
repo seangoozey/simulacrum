@@ -106,6 +106,26 @@ impl Desktop {
             "Recover a disk",
             "Copy readable data to a resumable job folder.",
         );
+        if !self.recent_jobs.is_empty() || self.history_error.is_some() {
+            ui.add_enabled_ui(self.active.is_none(), |ui| {
+                ui.collapsing("Recent jobs", |ui| {
+                    if let Some(error) = &self.history_error {
+                        ui.colored_label(WARNING, format!("Recent jobs are unavailable. {error}"));
+                    }
+                    for path in &self.recent_jobs {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button("Use folder").clicked() {
+                                self.job.set(path.clone());
+                                self.raw_source = PathField::default();
+                                self.selection = None;
+                                self.retry = false;
+                            }
+                            ui.label(path.display().to_string());
+                        });
+                    }
+                });
+            });
+        }
         card(ui, |ui| {
             ui.add_enabled_ui(self.active.is_none(), |ui| {
                 ui.label(RichText::new("Source").strong());

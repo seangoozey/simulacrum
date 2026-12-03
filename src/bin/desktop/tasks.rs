@@ -1,3 +1,4 @@
+use super::History;
 use eframe::egui;
 use simulacrum::{
     archive::Archive,
@@ -150,6 +151,7 @@ pub(super) enum Outcome {
 
 pub(super) enum Event {
     Progress(Progress),
+    Remembered(io::Result<PathBuf>),
     Finished(io::Result<Outcome>),
 }
 
@@ -161,7 +163,11 @@ pub(super) struct Active {
 }
 
 impl Active {
-    pub(super) fn start(action: Action, context: egui::Context) -> io::Result<Self> {
+    pub(super) fn start(
+        action: Action,
+        context: egui::Context,
+        history: Option<History>,
+    ) -> io::Result<Self> {
         let title = action.title();
         let stoppable = action.stoppable();
         let pause = Arc::new(AtomicBool::new(false));
@@ -170,6 +176,10 @@ impl Active {
         thread::Builder::new()
             .name("desktop-job".into())
             .spawn(move || {
+                if let (Some(history), Action::Recover { job, .. }) = (history, &action) {
+                    let _ = events.send(Event::Remembered(history.remember(job)));
+                    context.request_repaint();
+                }
                 let mut last = None;
                 let result = action.execute(|progress| {
                     if cancel.load(Ordering::Acquire) {
@@ -243,6 +253,20 @@ pub(super) fn scan(context: egui::Context) -> io::Result<mpsc::Receiver<io::Resu
         .name("desktop-device-inventory".into())
         .spawn(move || {
             let _ = send.send(inventory());
+            context.request_repaint();
+        })?;
+    Ok(receive)
+}
+
+pub(super) fn load_history(
+    history: History,
+    context: egui::Context,
+) -> io::Result<mpsc::Receiver<io::Result<Vec<PathBuf>>>> {
+    let (send, receive) = mpsc::channel();
+    thread::Builder::new()
+        .name("desktop-job-history".into())
+        .spawn(move || {
+            let _ = send.send(history.load());
             context.request_repaint();
         })?;
     Ok(receive)

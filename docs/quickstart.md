@@ -15,7 +15,9 @@ Extract the ZIP. The archive includes a synthetic file fixture named
    path, and select **Restore to file**.
 
 **Pause** stops recovery at a checkpoint. Select the same source and job folder
-to resume after a pause or restart. Physical disk recovery may require running
+to resume after a pause or restart. The **Recent jobs** list remembers folder
+paths on this Windows account. Choose the source after opening a recent folder.
+Physical disk recovery may require running
 the app as administrator. Use **Devices** to inspect source identity before
 starting a read.
 
