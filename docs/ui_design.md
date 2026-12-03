@@ -2,7 +2,7 @@
 
 Windows 10/11 x64 · One-off disk imaging, cloning and recovery · Design draft
 
-This is the maintained UI specification. The [editable Canva mockups, v4](https://www.canva.com/d/OsYX09Lzv06727e) illustrate the current design direction. Implemented behavior was audited against desktop and CLI code at `a8a75ca`. Planned surfaces draw from the [roadmap](roadmap.md) and [feature backlog](https://github.com/seangoozey/simulacrum/blob/feature-backlog/docs/features.md). Complete refers to engine workflows covered by automated checks. Physical bench gates remain open.
+The [Simulacrum Bench Mockups in Canva](https://www.canva.com/design/DAHcp9NCDJw/R-3LnAxxVR2m_pehlIPOIA/view) are the source of truth for the intended UI. This repository catalogue records implementation status, operational constraints, and pending work. Implemented behavior was audited against desktop and CLI code at `a8a75ca`. Planned surfaces draw from the [roadmap](roadmap.md) and [feature backlog](https://github.com/seangoozey/simulacrum/blob/feature-backlog/docs/features.md). Complete refers to engine workflows covered by automated checks. Physical bench gates remain open.
 
 ## Shared components
 
@@ -19,7 +19,7 @@ This is the maintained UI specification. The [editable Canva mockups, v4](https:
 
 ## Capacity display
 
-**Current convention.** Use binary capacity units throughout the UI (KiB, MiB, GiB and TiB as appropriate). This applies to disk selection, recovery maps and summaries, archive screens, and clone and restore review.
+**Design convention.** Use binary capacity units (KiB, MiB, GiB and TiB as appropriate) in disk selection, recovery maps and summaries, archive screens, and clone and restore review. The current desktop formatter uses B, MiB and GiB, and some archive results show raw byte counts.
 
 **Future consideration.** Show both decimal and binary capacities for physical disks, for example **1 TB · 931.32 GiB**. The decimal value helps operators match the drive in the UI to the capacity printed on its label. The binary value keeps the same disk recognizable elsewhere in the app. Review placement in device rows and source and target details at the minimum window width before adopting dual labels.
 
@@ -34,7 +34,7 @@ Use exact byte capacity and sector geometry for clone and restore eligibility. T
 | R03 · Recovery from Windows disk | WIP physical · desktop preview | Reuse R01 with disk picker replacing file input. Refresh, available count, source eligibility helper and mint selection row. Show elevation and read-only/offline requirements. |
 | D01 · Devices | Desktop preview · WIP physical | Refresh and count above scrollable inventory, selected fingerprint below, Use selected disk for recovery action. Scanning, empty, metadata failure, automatic-refresh failure and missing/ambiguous identity variants. |
 | J01 · Active job | Desktop preview | Shared card across pages. Title left, Pause right only for stoppable recovery. Opening spinner. Phase title, next offset and progress for fingerprint, revalidation, sweep, refinement and retry. Pause-pending line and disabled Pause during current work. |
-| J02 · Job report | Desktop preview | Result title and folder, bytes recovered / total, and label for complete, incomplete, time limit, pause or unavailable source. Current UI expands Missing, Unreadable, Suspect and Damaged output into offset lists. The redesigned view in v4 leads with disk coverage and regional summaries (see below). Include paused-before-copy and red operation failure variants. |
+| J02 · Job report | Desktop preview | Result title and folder, bytes recovered / total, and label for complete, incomplete, time limit, pause or unavailable source. Current UI expands Missing, Unreadable, Suspect and Damaged output into offset lists. The Canva design leads with disk coverage and regional summaries (see below). Include paused-before-copy and red operation failure variants. |
 | A01 · Inspect job | Desktop preview | Four archive tabs. Job-folder picker and Inspect job button. J02 displays job path and range report. |
 | A02 · Export archive | Complete engine · desktop preview | Job and new archive folder pickers, parent selection and editable name, image/report pairing helper, unchecked salvage verified blocks option, Export archive button. Result shows output folder and coverage. |
 | A03 · Verify archive | Complete engine · desktop preview | Archive-folder picker and Verify archive. Result shows path and coverage. Verified partial coverage stays amber. Integrity failure is red. |
@@ -44,18 +44,18 @@ Use exact byte capacity and sector geometry for clone and restore eligibility. T
 
 ## Recovery results redesign
 
-Use a whole-disk map and byte totals to summarize recovered, unreadable and unscanned data. Expose deferred or suspect ranges and damaged output verification when present. Identify the largest confirmed contiguous unreadable region and offer zoom to it. Aggregate fragmented ranges into a fixed number of display buckets so the overview stays readable even with thousands of ranges. Mixed buckets should look distinct and expose counts by state. Allow zoom, reset to full disk, keyboard inspection, and export of exact offsets. Keep exact offsets and lengths inside the selected region or range report.
+Use a whole-disk map and byte totals to summarize recovered, unreadable and unconfirmed data. Label ranges as unscanned only when the job can establish they were untouched. Expose deferred or suspect ranges and damaged output verification when present. Identify the largest confirmed contiguous unreadable region and offer zoom to it. Aggregate fragmented ranges into a fixed number of display buckets so the overview stays readable even with thousands of ranges. Mixed buckets should look distinct and expose counts by state. Allow zoom, reset to full disk, keyboard inspection, and export of exact offsets. Keep exact offsets and lengths inside the selected region or range report.
 
 Show the reason the operation stopped, how much durable progress was saved, and the next action. For a disconnected source, offer Check for source and require identity verification before Resume. Report output verification separately from source coverage and bootability. A partial archive or clone retains visible gap figures even when its stored data verifies.
 
 ## Settings and job defaults
 
-Settings is a planned desktop surface represented by the header gear and three tabs in v4. Save changes, Cancel and Restore defaults appear consistently. Keep tuning values at Automatic until bench testing defines defaults.
+Settings is a planned desktop surface represented by the header gear and three tabs in Canva. Save changes, Cancel and Restore defaults appear consistently. Keep tuning values at Automatic until bench testing defines defaults.
 
 | ID · Group | Controls and behavior |
 |---|---|
 | P01 · Recovery | Separate Max retries per region, Total retries per pass, Source read timeout and Pause after no progress. Label units on manual overrides. The read timeout applies to an individual request and the no-progress limit applies to the job. |
-| P02 · Advanced recovery | Read block size, maximum skip distance and checkpoint interval. Include concise helpers describing what each value controls. |
+| P02 · Advanced recovery | Read block size, maximum skip distance and checkpoint interval. Include concise helpers describing what each value controls. Every risky read requires a durable in-flight record, and output must be flushed before a range is committed. Those rules apply at every interval. |
 | P03 · Storage | Default journal and image/archive paths, Browse actions, and minimum free-space reserve. Validate availability before starting. Resumable physical clones require the journal on a separate disk. |
 | P04 · Device disconnects | Notify only, offer Resume, or resume automatically after verifying the original drive. Proposed default offers Resume after validation. Keep ambiguous identities blocked. |
 | P05 · Reports | Opt-in automatic job summary and default report folder. Full byte-range export remains on demand. |
@@ -116,4 +116,4 @@ Overall elapsed time is an optional per-job stop condition, off by default in th
 - Maintain independent labels for recovered coverage, integrity verification and verified bootability. Preserve missing ranges through partial export and restore.
 - Review layouts with healthy imaging, failing-source reconnect, ambiguous same-capacity disks and partial archive verify/restore. Real hardware and crash validation remain release gates.
 - The current mockup set includes the component sheet, core workspaces, active recovery and disk-coverage results, physical restore and clone, and all three Settings tabs.
-- Review composition at the current 1080 × 740 default and 780 × 550 minimum window sizes, as well as the larger Canva canvas. Verify centered button text, long paths, large numbers, keyboard traversal, and coverage status without relying on color alone. Allow advanced diagnostics on demand so the main surface stays readable.
+- Layout review at 1080 × 740 and 780 × 550 remains open for the Canva design. Verify centered button text, long paths, large numbers, keyboard traversal, and coverage status without relying on color alone. Allow advanced diagnostics on demand so the main surface stays readable.

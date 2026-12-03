@@ -19,11 +19,13 @@ specific disposable target. Development authorization alone is insufficient.
 
 ## UI design
 
-Read [docs/ui_design.md](docs/ui_design.md) before changing a feature. For every
-feature addition or behavior change, assess the impact on desktop and CLI
-workflows, including work that currently sits behind the CLI. Update the UI
-design document in the same change with affected screens or controls, states,
-and implementation status. Record when a new feature has no user-facing impact.
+Follow the authoritative Canva design linked from [docs/ui_design.md](docs/ui_design.md)
+and read the repository catalogue before changing a feature. For every feature
+addition or behavior change, assess the impact on desktop and CLI workflows,
+including work that currently sits behind the CLI. Update Canva when the intended
+design changes. Update the repository catalogue in the same change with affected
+screens or controls, states, and implementation status. Record when a new feature
+has no user-facing impact.
 
 Do a UI design pass before treating the feature as complete. Review the whole
 workflow and adjacent screens for clear hierarchy, readable layouts, consistent
