@@ -34,6 +34,7 @@ disk cloning and guarded physical disk restore.
 Recovery archives include a [documented recovery report](docs/recovery-archive.md).
 See [development setup and CLI examples](docs/development.md).
 The [roadmap](docs/roadmap.md) gives the implementation order and acceptance checks.
+The [feature list](docs/features.md) tracks current work and ideas for the repair bench.
 
 Passing Windows CI runs on `main` publish a portable x64 preview in the
 [Actions artifacts](https://github.com/seangoozey/simulacrum/actions).
