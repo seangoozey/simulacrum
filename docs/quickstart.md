@@ -1,7 +1,27 @@
 # Simulacrum Windows preview
 
-Extract the ZIP and open PowerShell in the extracted folder. The archive
-includes a synthetic file fixture. This walkthrough uses ordinary files.
+Extract the ZIP. The archive includes a synthetic file fixture named
+`bench-fat12.raw`. This walkthrough uses ordinary files.
+
+## Desktop
+
+1. Open `simulacrum-gui.exe`. In **Recovery**, choose **Raw file** and select
+   `bench-fat12.raw`. Enter a job folder on healthy storage and select **Start
+   or resume**.
+2. In **Archives**, select **Export**. Provide a fresh archive folder path or
+   choose its parent and edit the proposed name. Select **Export archive**.
+3. Choose **Verify**, select the archive folder, and select **Verify archive**.
+4. Choose **Restore to file**, select the archive folder and a fresh raw output
+   path, and select **Restore to file**.
+
+**Pause** stops recovery at a checkpoint. Select the same source and job folder
+to resume after a pause or restart. Physical disk recovery may require running
+the app as administrator. Use **Devices** to inspect source identity before
+starting a read.
+
+## Command line
+
+Open PowerShell in the extracted folder.
 
 ```powershell
 .\simulacrum.exe --version

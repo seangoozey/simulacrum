@@ -1,25 +1,11 @@
-use sha2::{Digest, Sha256};
-use simulacrum::recovery::{
-    FileJob, JournalJob, Limits, MonitoredSource, ReadFailure, RecoveryOutput, Report, Source,
-    Stop, recover_with_progress,
+use crate::progress::ConsoleProgress;
+use simulacrum::{
+    operations::{RecoveryOptions, recover_raw_file},
+    recovery::{
+        FileJob, JournalJob, Limits, RecoveryOutput, Report, Source, Stop, recover_with_progress,
+    },
 };
-use std::{
-    fs::{self, File},
-    io::{self, Read, Seek, SeekFrom},
-    path::Path,
-    time::Duration,
-};
-
-struct RawFile(File);
-
-impl Source for RawFile {
-    fn read(&mut self, offset: u64, buffer: &mut [u8]) -> Result<(), ReadFailure> {
-        self.0
-            .seek(SeekFrom::Start(offset))
-            .and_then(|_| self.0.read_exact(buffer))
-            .map_err(ReadFailure::Unavailable)
-    }
-}
+use std::{io, path::Path, time::Duration};
 
 pub fn run(
     command: &str,
@@ -27,44 +13,15 @@ pub fn run(
     directory: &Path,
     max_elapsed: Duration,
 ) -> io::Result<bool> {
-    if !fs::metadata(source)?.is_file() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "source must be a regular file",
-        ));
-    }
-    let mut file = File::open(source)?;
-    file.try_lock_shared().map_err(io::Error::from)?;
-    let size = file.metadata()?.len();
-    let limits = Limits {
-        max_elapsed,
-        ..Limits::default()
+    let options = RecoveryOptions {
+        duration: max_elapsed,
+        retry_interrupted: command == "recover-retry",
     };
-    if size == 0 || !size.is_multiple_of(limits.sector_bytes) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "source length must be a nonzero multiple of 512 bytes",
-        ));
-    }
-    let mut identity = Sha256::new();
-    io::copy(&mut file, &mut identity)?;
-    let mut job = FileJob::open(directory, size, identity.finalize().into())?;
-    execute(&mut job, RawFile(file), limits, command == "recover-retry")
-}
-
-pub fn execute(
-    job: &mut FileJob,
-    source: impl Source + Send + 'static,
-    limits: Limits,
-    retry: bool,
-) -> io::Result<bool> {
-    let size = job.size();
-    if retry {
-        job.retry_interrupted()?;
-    }
-    let mut source = MonitoredSource::new(source, Duration::from_secs(5).min(limits.max_elapsed))?;
-    let report = run_with_progress(job, &mut source, limits)?;
-    Ok(print_report(size, &report))
+    let mut console = ConsoleProgress::new();
+    let report = recover_raw_file(source, directory, options, |progress| {
+        console.observe(progress)
+    })?;
+    Ok(print_report(report.total_bytes(), &report))
 }
 
 pub fn run_with_progress(
@@ -110,4 +67,3 @@ pub fn print_report(size: u64, report: &Report) -> bool {
     }
     report.stop == Stop::Complete
 }
-use crate::progress::ConsoleProgress;

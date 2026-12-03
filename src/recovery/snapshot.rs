@@ -41,6 +41,10 @@ impl JobSnapshot {
         &self.report
     }
 
+    pub fn into_report(self) -> Report {
+        self.report
+    }
+
     pub fn size(&self) -> u64 {
         self.size
     }

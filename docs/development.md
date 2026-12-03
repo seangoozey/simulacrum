@@ -109,6 +109,17 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
+### Desktop preview
+
+```powershell
+cargo run --locked --features gui --bin simulacrum-gui
+cargo clippy --locked --features gui --all-targets -- -D warnings
+cargo test --locked --features gui
+```
+
+The desktop and CLI use the same recovery workflows and archive format. The
+portable Windows ZIP includes both executables and the file-only quickstart.
+
 ## Read-only Windows disk inventory
 
 ```powershell

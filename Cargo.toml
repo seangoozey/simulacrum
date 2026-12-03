@@ -4,6 +4,15 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.96"
 publish = false
+default-run = "simulacrum"
+
+[features]
+gui = ["dep:eframe", "dep:rfd"]
+
+[[bin]]
+name = "simulacrum-gui"
+path = "src/bin/simulacrum-gui.rs"
+required-features = ["gui"]
 
 [dependencies]
 sha2 = "0.10"
@@ -11,6 +20,10 @@ tempfile = "3"
 virtdisk = "0.3.1"
 
 [target.'cfg(windows)'.dependencies]
+eframe = { version = "0.38.0", optional = true, default-features = false, features = [
+    "accesskit", "clipboard", "default_fonts", "system_fonts", "wgpu",
+] }
+rfd = { version = "0.18.0", optional = true, default-features = false }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
     "Win32_Foundation",

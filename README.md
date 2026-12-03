@@ -27,8 +27,10 @@ Compressed packaging must preserve an independently documented recovery path.
 
 ## Development
 
-The Windows CLI preview provides disk inventory, hot-swap detection, resumable
-imaging and cloning, verified archive export, and guarded disk restore.
+The Windows preview includes a desktop recovery workspace and a CLI. The
+desktop app can recover a raw file or disk, inspect a recovery job, export and
+verify an archive, and restore it to a raw file. The CLI also supports resumable
+disk cloning and guarded physical disk restore.
 Recovery archives include a [documented recovery report](docs/recovery-archive.md).
 See [development setup and CLI examples](docs/development.md).
 The [roadmap](docs/roadmap.md) gives the implementation order and acceptance checks.

@@ -33,7 +33,9 @@ Next bench checks, in order:
 4. Use those results to tune timeouts, retry budgets, and checkpoint size.
    Measure throughput on a healthy drive and useful recovery on damaged regions.
 
-After recovery and target validation are reliable, evaluate allocation-aware
-copying, smaller-target migration, compression, and the repair-bench GUI
-against the existing project scope. Preserve continued support for every
-released archive format throughout.
+The desktop preview covers resumable recovery, read-only device inventory,
+and inspection, export, verification, and file restoration of recovery archives.
+Physical-disk restore and cloning remain available in the CLI. After recovery
+and target validation are reliable, evaluate further desktop workflows,
+allocation-aware copying, smaller-target migration, and compression. Preserve
+continued support for every released archive format throughout.

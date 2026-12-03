@@ -1,7 +1,8 @@
-use crate::{file_recovery, recovery_duration, recovery_exit};
+use crate::{file_recovery, progress::ConsoleProgress, recovery_duration, recovery_exit};
 use simulacrum::{
     archive::Archive,
-    recovery::{FileJob, Limits, MonitoredSource, Stop, TargetJob},
+    operations::{RecoveryOptions, recover_windows_disk},
+    recovery::{Limits, MonitoredSource, Stop, TargetJob},
     transfer::{Geometry, MonitoredTarget, copy_direct},
     windows_disks::{RecoveryLocation, WindowsDiskSource, WindowsDiskTarget, inventory},
 };
@@ -231,19 +232,13 @@ fn run(
     max_elapsed: Duration,
     retry: bool,
 ) -> io::Result<bool> {
-    let source = WindowsDiskSource::open(number, identity, Duration::from_secs(10))?;
-    let location = RecoveryLocation::check(directory, source.disk().number)?;
-    let mut job = FileJob::open_checked(
-        location.job_path(),
-        source.disk().bytes,
-        u64::from(source.disk().sector_bytes),
-        identity,
-        |file| location.check_opened_file(file),
-    )?;
-    let limits = Limits {
-        max_elapsed,
-        sector_bytes: u64::from(source.disk().sector_bytes),
-        ..Limits::default()
+    let options = RecoveryOptions {
+        duration: max_elapsed,
+        retry_interrupted: retry,
     };
-    file_recovery::execute(&mut job, source, limits, retry)
+    let mut console = ConsoleProgress::new();
+    let report = recover_windows_disk(number, identity, directory, options, |progress| {
+        console.observe(progress)
+    })?;
+    Ok(file_recovery::print_report(report.total_bytes(), &report))
 }

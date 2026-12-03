@@ -21,14 +21,16 @@ $previousFlags = $env:CARGO_ENCODED_RUSTFLAGS
 Push-Location $repo
 try {
     $env:CARGO_ENCODED_RUSTFLAGS = "-C$([char]31)target-feature=+crt-static"
-    cargo build --locked --release --target x86_64-pc-windows-msvc
+    cargo build --locked --release --features gui --bins --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE -ne 0) { throw 'Windows release build failed.' }
     $executable = Join-Path $repo 'target/x86_64-pc-windows-msvc/release/simulacrum.exe'
+    $desktop = Join-Path $repo 'target/x86_64-pc-windows-msvc/release/simulacrum-gui.exe'
     & $executable --version
     if ($LASTEXITCODE -ne 0) { throw 'Windows preview could not run.' }
     [void](New-Item -ItemType Directory -Path $OutputDirectory -Force)
     Compress-Archive -LiteralPath @(
         $executable
+        $desktop
         (Join-Path $repo 'docs/quickstart.md')
         (Join-Path $repo 'docs/recovery-archive.md')
         (Join-Path $repo 'tests/fixtures/bench-fat12.raw')

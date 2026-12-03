@@ -15,9 +15,9 @@ jobs:
       - name: Check formatting
         run: cargo +stable fmt --check
       - name: Lint
-        run: cargo +stable clippy --locked --all-targets -- -D warnings
+        run: cargo +stable clippy --locked --features gui --all-targets -- -D warnings
       - name: Test image and restore
-        run: cargo +stable test --locked
+        run: cargo +stable test --locked --features gui
       - name: Verify independent Windows recovery
         run: |
           $job = Join-Path $env:RUNNER_TEMP 'simulacrum-bench-job'

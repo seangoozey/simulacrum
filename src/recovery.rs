@@ -130,6 +130,12 @@ pub struct Report {
     pub suspect: Vec<Range>,
 }
 
+impl Report {
+    pub fn total_bytes(&self) -> u64 {
+        self.recovered_bytes + self.missing.iter().map(|range| range.len).sum::<u64>()
+    }
+}
+
 fn gaps(size: u64, ranges: impl IntoIterator<Item = Range>) -> Vec<Range> {
     let mut blocked: Vec<_> = ranges.into_iter().collect();
     blocked.sort_unstable_by_key(|range| range.offset);

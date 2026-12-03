@@ -1,5 +1,6 @@
 pub mod archive;
 mod deadline;
+pub mod operations;
 pub mod recovery;
 pub mod transfer;
 
