@@ -85,6 +85,8 @@ may lose their original names and directory structure.
 | Prioritize customer folders during recovery | Pie in the sky | If the partial image contains enough filesystem metadata, prioritize extents for named folders during the next pass. Report recovered, missing, and unknown coverage for those folders. |
 | Compare USB and SATA recovery attempts | Wishful | Record read latency, timeouts, and disconnects by adapter across a job. Show whether a connection change improved access while requiring fresh identity confirmation before resume. |
 
+| Rebuild Windows on a clone | Pie in the sky | Clone the source, then attempt offline repair on the destination. Detect the installed edition, architecture, language, build, and servicing level. Use compatible Windows installation media or a verified component source to restore missing or corrupt system components while preserving the original registry hives, user profiles, and personal data. Check boot configuration separately. Report what was repaired, what remains unresolved, and whether Windows boots and can sign in to an existing profile. |
+
 ## Release validation
 
 | Check | Status | Evidence to capture |
