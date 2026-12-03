@@ -8,6 +8,9 @@ use std::{
     path::Path,
 };
 
+mod initialize;
+use initialize::{create_checked, initialize_job, open_existing};
+
 #[cfg(test)]
 mod powercut;
 
@@ -207,35 +210,16 @@ impl JournalJob<File> {
         if !valid_geometry(size, sector) {
             return Err(invalid("invalid recovery source geometry"));
         }
-        let creating = match fs::create_dir(directory) {
-            Ok(()) => true,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
-            Err(error) => return Err(error),
-        };
-        check_regular_directory(directory)?;
-        let open = |name: &str| {
-            let path = directory.join(name);
-            if !creating {
-                check_regular_file(&path)?;
-            }
-            OpenOptions::new()
-                .read(true)
-                .write(true)
-                .create_new(creating)
-                .open(path)
-        };
-        let mut journal = open("ranges.log")?;
-        check(&journal)?;
-        journal.try_lock().map_err(io::Error::from)?;
-        let output = open("recovered.raw")?;
-        check(&output)?;
-        output.try_lock().map_err(io::Error::from)?;
-        if creating {
+        initialize_job(directory, |staged| {
+            let output = create_checked(&staged.join("recovered.raw"), &check)?;
             output.set_len(size)?;
             output.sync_all()?;
-            Header::write(size, sector, identity, &mut journal)?;
-            return Ok(Self::new(journal, output, size, Some(sector)));
-        }
+            let mut journal = create_checked(&staged.join("ranges.log"), &check)?;
+            Header::write(size, sector, identity, &mut journal)
+        })?;
+        check_regular_directory(directory)?;
+        let mut journal = open_existing(&directory.join("ranges.log"), &check)?;
+        let output = open_existing(&directory.join("recovered.raw"), &check)?;
         let actual = Header::read(&mut journal)?;
         if actual.size != size
             || actual.identity != identity
@@ -315,41 +299,24 @@ impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
         hash.update(target_id);
         let identity: [u8; 32] = hash.finalize().into();
 
-        let creating = match fs::create_dir(directory) {
-            Ok(()) => true,
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => false,
-            Err(error) => return Err(error),
-        };
+        initialize_job(directory, |staged| {
+            let mut journal = create_checked(&staged.join("clone-ranges.log"), &check)?;
+            Header::write(size, sector, identity, &mut journal)
+        })?;
         check_regular_directory(directory)?;
-        let path = directory.join("clone-ranges.log");
-        if !creating {
-            check_regular_file(&path)?;
-        }
-        let mut journal = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(creating)
-            .open(path)?;
-        check(&journal)?;
-        journal.try_lock().map_err(io::Error::from)?;
-        if creating {
-            Header::write(size, sector, identity, &mut journal)?;
-        } else {
-            let actual = Header::read(&mut journal)?;
-            if actual.identity != identity || actual.size != size || actual.sector != Some(sector) {
-                return Err(invalid(
-                    "clone journal source, target, or disk geometry changed",
-                ));
-            }
+        let mut journal = open_existing(&directory.join("clone-ranges.log"), &check)?;
+        let actual = Header::read(&mut journal)?;
+        if actual.identity != identity || actual.size != size || actual.sector != Some(sector) {
+            return Err(invalid(
+                "clone journal source, target, or disk geometry changed",
+            ));
         }
         let output = TargetOutput {
             target,
             verification: Vec::new(),
         };
         let mut job = Self::new(journal, output, size, Some(sector));
-        if !creating {
-            job.replay(true)?;
-        }
+        job.replay(true)?;
         Ok(job)
     }
 

@@ -31,6 +31,8 @@ Use a fresh output directory for each case:
 
 | Case | Prepared state when the guest is powered off |
 | --- | --- |
+| `initialize-output` | The new job's raw file is flushed in a staging folder and no job is published |
+| `initialize-complete` | The empty job has been published and no read is armed |
 | `read-armed` | The next read is registered in the durable journal |
 | `payload-partial` | Half the payload is on disk and no checkpoint is committed |
 | `payload-flushed` | The whole payload is flushed and no checkpoint is committed |
@@ -42,7 +44,7 @@ data remains missing even when bytes are present, and that the next pass
 defers the interrupted range. It then explicitly retries the range and
 checks that every output byte matches.
 
-The automated test kills and reopens a process at all five boundaries. That
+The automated Windows test kills and reopens a process at all seven boundaries. That
 test does not simulate loss of the guest kernel or storage caches. Record the
 guest Windows build, hypervisor, virtual storage cache settings, and outcome
 for each forced power-off separately.

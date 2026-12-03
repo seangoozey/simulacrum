@@ -9,7 +9,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CASES: [&str; 5] = [
+const CASES: &[&str] = &[
+    #[cfg(windows)]
+    "initialize-output",
+    "initialize-complete",
     "read-armed",
     "payload-partial",
     "payload-flushed",
@@ -30,7 +33,21 @@ const SECOND: Range = Range {
 
 fn prepare(root: &Path, cut: &str) -> ! {
     fs::create_dir(root).expect("choose a fresh fixture directory");
-    let mut job = FileJob::open(&root.join("job"), SIZE, ID).unwrap();
+    let job_path = root.join("job");
+    if cut == "initialize-output" {
+        initialize_job(&job_path, |staged| {
+            let output = File::create_new(staged.join("recovered.raw"))?;
+            output.set_len(SIZE)?;
+            output.sync_all()?;
+            ready(root, cut);
+        })
+        .unwrap();
+        panic!("the unfinished job was unexpectedly initialized");
+    }
+    let mut job = FileJob::open(&job_path, SIZE, ID).unwrap();
+    if cut == "initialize-complete" {
+        ready(root, cut);
+    }
     job.begin(FIRST).unwrap();
     job.save(FIRST, &[1; 512]).unwrap();
     job.begin(SECOND).unwrap();
@@ -47,6 +64,10 @@ fn prepare(root: &Path, cut: &str) -> ! {
         "commit-complete" => job.save(SECOND, &[2; 512]).unwrap(),
         _ => panic!("unsupported crash boundary"),
     }
+    ready(root, cut);
+}
+
+fn ready(root: &Path, cut: &str) -> ! {
     let mut marker = File::create_new(root.join("ready")).unwrap();
     marker.write_all(cut.as_bytes()).unwrap();
     marker.sync_all().unwrap();
@@ -72,6 +93,20 @@ impl Source for FixtureSource {
 fn verify(root: &Path, cut: &str) {
     assert_eq!(fs::read_to_string(root.join("ready")).unwrap(), cut);
     let job_path = root.join("job");
+    if cut == "initialize-output" {
+        assert_eq!(
+            fs::symlink_metadata(&job_path).unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+    } else if cut == "initialize-complete" {
+        assert_eq!(
+            FileJob::snapshot(&job_path)
+                .unwrap()
+                .into_report()
+                .recovered_bytes,
+            0
+        );
+    }
     let mut job = FileJob::open(&job_path, SIZE, ID).unwrap();
     let limits = Limits {
         block_bytes: 512,
@@ -80,22 +115,28 @@ fn verify(root: &Path, cut: &str) {
     };
     let mut source = FixtureSource { starts: Vec::new() };
     let report = recover(&mut job, &mut source, limits).unwrap();
-    // The first checkpoint must survive. The only immediate read is the
-    // never-tried final sector, regardless of the second sector's outcome.
-    assert_eq!(source.starts, [1024]);
-    if cut == "commit-complete" {
+    if cut.starts_with("initialize-") {
+        assert_eq!(source.starts, [0, 512, 1024]);
         assert_eq!(report.stop, Stop::Complete);
         assert!(report.suspect.is_empty());
     } else {
-        assert_eq!(report.stop, Stop::Incomplete);
-        assert_eq!(report.recovered_bytes, 1024);
-        assert_eq!(report.suspect, [SECOND]);
-        assert_eq!(report.missing, [SECOND]);
-        source.starts.clear();
-        job.retry_interrupted().unwrap();
-        let report = recover(&mut job, &mut source, limits).unwrap();
-        assert_eq!(source.starts, [512]);
-        assert_eq!(report.stop, Stop::Complete);
+        // The first checkpoint must survive. The only immediate read is the
+        // never-tried final sector, regardless of the second sector's outcome.
+        assert_eq!(source.starts, [1024]);
+        if cut == "commit-complete" {
+            assert_eq!(report.stop, Stop::Complete);
+            assert!(report.suspect.is_empty());
+        } else {
+            assert_eq!(report.stop, Stop::Incomplete);
+            assert_eq!(report.recovered_bytes, 1024);
+            assert_eq!(report.suspect, [SECOND]);
+            assert_eq!(report.missing, [SECOND]);
+            source.starts.clear();
+            job.retry_interrupted().unwrap();
+            let report = recover(&mut job, &mut source, limits).unwrap();
+            assert_eq!(source.starts, [512]);
+            assert_eq!(report.stop, Stop::Complete);
+        }
     }
     drop(job);
     let output = fs::read(job_path.join("recovered.raw")).unwrap();
@@ -120,7 +161,7 @@ fn vm_powercut_fixture() {
 fn checkpoint_cut_matrix_survives_process_termination() {
     let scratch = tempfile::tempdir().unwrap();
     let exe = std::env::current_exe().unwrap();
-    for cut in CASES {
+    for &cut in CASES {
         let root = scratch.path().join(cut);
         let mut worker = Command::new(&exe)
             .args([TEST_NAME, "--exact", "--ignored"])

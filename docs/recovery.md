@@ -54,6 +54,10 @@ checkpoint. Treat power loss the same way.
   metadata needed to locate it before committing a checkpoint that marks
   those ranges recovered. Make checkpoints verifiable and preserve a prior
   valid checkpoint so a torn update can be detected and discarded.
+- On Windows, initialize and flush new job files in a sibling staging folder
+  before publishing the job with one same-volume move. A crash before
+  publication can leave a `.simulacrum-job-` staging folder. Start again using
+  the original job path.
 - Before submitting reads, record a bounded in-flight range or batch on
   healthy storage. After an unclean shutdown, treat that range as incomplete
   unless a valid checkpoint confirms it. Defer suspect reads until other
