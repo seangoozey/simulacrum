@@ -3,8 +3,11 @@
 A recovery archive is a directory containing `recovery.tsv` and the one disk
 image named in that file. Keep both files together. The image is published
 only after the report is written and the image has been verified against the
-confirmed bytes in the working job. If an export is interrupted before the
-named image appears, use a new directory for the next export.
+confirmed bytes in the working job. Windows publishes the verified image and
+report together. If Windows stops before publishing them, export again to the
+same destination. An interruption may leave a `.simulacrum-archive-` staging
+folder beside it. For an older export with a report but no image, choose a fresh
+destination.
 
 `disk.vhdx` is a standalone dynamic VHDX with 512-byte logical sectors. It can
 be mounted read-only using Windows Disk Management. `disk.raw` is a flat byte

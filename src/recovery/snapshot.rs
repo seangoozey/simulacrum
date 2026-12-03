@@ -1,7 +1,7 @@
-use super::{Range, Report, Stop};
+use super::{Range, Report, Stop, staging::publish_new_directory};
 use std::{
     collections::BTreeMap,
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{self, BufWriter, Read, Seek, SeekFrom, Write},
     path::Path,
     sync::Mutex,
@@ -56,28 +56,28 @@ impl JobSnapshot {
             Some(512) => ("disk.vhdx", ImageFormat::Vhdx),
             _ => ("disk.raw", ImageFormat::Raw),
         };
-        fs::create_dir(directory)?;
-        let hash = hash_image(self)?;
-        let report = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(directory.join("recovery.tsv"))?;
-        let mut writer = BufWriter::new(report);
-        self.write_report(&mut writer, name, hash)?;
-        writer.flush()?;
-        writer.get_ref().sync_all()?;
-        #[cfg(unix)]
-        {
-            File::open(directory)?.sync_all()?;
-            let parent = directory
-                .parent()
-                .filter(|path| !path.as_os_str().is_empty())
-                .unwrap_or_else(|| Path::new("."));
-            File::open(parent)?.sync_all()?;
-        }
-        // The VHDX/raw converter verifies the new logical image and only then
-        // publishes it. The image is the last file to become visible.
-        convert_image(self, directory.join(name), format)?;
+        publish_new_directory(directory, ".simulacrum-archive-", |staged| {
+            let hash = hash_image(self)?;
+            let report = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(staged.join("recovery.tsv"))?;
+            let mut writer = BufWriter::new(report);
+            self.write_report(&mut writer, name, hash)?;
+            writer.flush()?;
+            writer.get_ref().sync_all()?;
+            drop(writer);
+            #[cfg(unix)]
+            {
+                File::open(staged)?.sync_all()?;
+                let parent = staged
+                    .parent()
+                    .filter(|path| !path.as_os_str().is_empty())
+                    .unwrap_or_else(|| Path::new("."));
+                File::open(parent)?.sync_all()?;
+            }
+            convert_image(self, staged.join(name), format).map_err(Into::into)
+        })?;
         Ok(name)
     }
 

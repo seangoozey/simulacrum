@@ -3,6 +3,7 @@
 mod journal;
 mod monitored;
 mod snapshot;
+mod staging;
 
 use std::{
     collections::VecDeque,
