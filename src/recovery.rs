@@ -244,7 +244,7 @@ pub fn recover_with_progress(
     // the stride, and the gaps are still eligible for the second pass.
     for gap in job.unswept() {
         let mut offset = gap.offset;
-        let mut stride = block_bytes;
+        let mut stride = job.previous_skip(offset).clamp(block_bytes, max_skip_bytes);
         while offset < gap.end() {
             if observe(clock.progress(job, RecoveryPhase::Sweep, offset)).is_break() {
                 return Ok(job.report(Stop::Cancelled));
@@ -306,6 +306,19 @@ fn retry_order(ranges: Vec<Range>, position: u64) -> impl Iterator<Item = Range>
     later.into_iter().chain(earlier)
 }
 
+fn refinement_regions(gap: Range, region_bytes: u64) -> impl Iterator<Item = Range> {
+    let mut offset = gap.offset;
+    std::iter::from_fn(move || {
+        if offset == gap.end() {
+            return None;
+        }
+        let len = (region_bytes - offset % region_bytes).min(gap.end() - offset);
+        let region = Range { offset, len };
+        offset += len;
+        Some(region)
+    })
+}
+
 fn split(range: Range, sector_bytes: u64, queue: &mut VecDeque<Range>) {
     let left = (range.len / sector_bytes / 2) * sector_bytes;
     queue.push_front(Range {
@@ -327,12 +340,17 @@ fn retry_pass(
     observe: &mut impl FnMut(Progress) -> ControlFlow<()>,
 ) -> io::Result<Report> {
     let mut retry_reads = limits.retry_reads;
+    if retry_reads == 0 || limits.retry_reads_per_region == 0 {
+        return Ok(job.report(Stop::Incomplete));
+    }
     let mut next_region = job.retry_cursor();
 
     // Prefer ranges that have not failed at single-sector granularity.
     // Stored coarse failures are split without repeating the same reads.
-    for gap in retry_order(job.unprobed(), next_region) {
-        let mut offset = gap.offset;
+    let regions = retry_order(job.unprobed(), next_region)
+        .flat_map(|gap| refinement_regions(gap, limits.max_skip_bytes));
+    for region in regions {
+        let mut offset = region.offset;
         let mut queued = VecDeque::new();
         let mut region_reads = 0;
         while retry_reads > 0 && region_reads < limits.retry_reads_per_region {
@@ -342,10 +360,10 @@ fn retry_pass(
             }
             let range = if let Some(range) = queued.pop_front() {
                 range
-            } else if offset < gap.end() {
+            } else if offset < region.end() {
                 let range = Range {
                     offset,
-                    len: limits.block_bytes.min(gap.end() - offset),
+                    len: limits.block_bytes.min(region.end() - offset),
                 };
                 offset = range.end();
                 next_region = offset;
@@ -371,10 +389,12 @@ fn retry_pass(
                 Attempt::Unavailable(kind) => return Ok(job.report(Stop::Unavailable(kind))),
             }
         }
-        job.move_retry_cursor(next_region)?;
         if retry_reads == 0 {
+            job.move_retry_cursor(next_region)?;
             break;
         }
+        next_region = region.end();
+        job.move_retry_cursor(next_region)?;
     }
 
     // Once all eligible ranges have been classified, spend any remaining

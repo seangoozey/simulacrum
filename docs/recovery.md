@@ -3,7 +3,7 @@
 Physical-disk imaging and cloning must recover as much data as practical
 within an operator-controlled time budget. Healthy disks and failing disks
 use the same rules for tracking completed and missing data. These requirements
-apply to the future physical-disk engine.
+apply to the physical-disk engine.
 
 ## Read strategy
 
@@ -13,9 +13,11 @@ apply to the future physical-disk engine.
   space as deferred so it can be revisited.
 - Return to deferred regions in later passes. Narrow failed ranges with
   smaller reads and retry selected sectors under per-region and overall
-  budgets. A run of thousands of failures must not consume the full per-sector
-  retry allowance before the engine moves on.
-- Persist retry position and coarse media errors. After a restart, continue
+  budgets. Refinement divides a long contiguous gap into spatial regions and
+  advances to other regions when one uses its allowance. A run of thousands
+  of failures must not consume the full per-sector retry allowance before the
+  engine moves on.
+- Persist sweep skips, retry position, and coarse media errors. After a restart, continue
   around the disk and split known failed blocks into smaller probes. Prioritize
   sectors without an individual read result before retrying known bad sectors.
 - Track recently recovered bytes and time without progress. Pause or stop

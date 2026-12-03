@@ -191,6 +191,70 @@ fn resumed_sweep_preserves_adaptive_skips() {
 }
 
 #[test]
+fn paused_sweep_keeps_the_consecutive_failure_stride() {
+    use simulacrum::recovery::recover_with_progress;
+    use std::ops::ControlFlow;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let size = 64 * 512;
+    let open = || FileJob::open(&directory, size, [4; 32]).unwrap();
+    let mut disk = Disk::new(64);
+    disk.bad = 0..size;
+    let limits = Limits {
+        retry_reads: 0,
+        ..limits()
+    };
+    let paused = recover_with_progress(&mut open(), &mut disk, limits, |progress| {
+        if progress.next_offset == 12_288 {
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    })
+    .unwrap();
+    assert_eq!(paused.stop, Stop::Cancelled);
+    disk.attempts.clear();
+    recover(&mut open(), &mut disk, limits).unwrap();
+    let starts: Vec<_> = disk.attempts.iter().map(|attempt| attempt.start).collect();
+    assert_eq!(starts, [12_288, 20_480, 28_672]);
+}
+
+#[test]
+fn refinement_spends_its_budget_across_one_long_gap() {
+    use simulacrum::recovery::{RecoveryPhase, recover_with_progress};
+    use std::ops::ControlFlow;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let size = 64 * 512;
+    let open = || FileJob::open(&directory, size, [4; 32]).unwrap();
+    let mut disk = Disk::new(64);
+    disk.bad = 0..size;
+    let limits = Limits {
+        retry_reads_per_region: 2,
+        retry_reads: 8,
+        ..limits()
+    };
+    let mut refinement = Vec::new();
+    recover_with_progress(&mut open(), &mut disk, limits, |progress| {
+        if progress.phase == RecoveryPhase::Refine {
+            refinement.push(progress.next_offset);
+        }
+        ControlFlow::Continue(())
+    })
+    .unwrap();
+    assert_eq!(refinement.len(), 8);
+    for (region, attempts) in refinement.as_chunks::<2>().0.iter().enumerate() {
+        assert!(
+            attempts
+                .iter()
+                .all(|&offset| offset / 8192 == region as u64)
+        );
+    }
+}
+
+#[test]
 fn timed_out_reader_cannot_publish_late_data() {
     struct Blocked(mpsc::Receiver<()>);
     impl Source for Blocked {

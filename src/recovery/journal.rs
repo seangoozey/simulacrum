@@ -673,6 +673,14 @@ impl<T: RecoveryOutput> JournalJob<T> {
         )
     }
 
+    pub(super) fn previous_skip(&self, offset: u64) -> u64 {
+        self.deferred
+            .range(..offset)
+            .next_back()
+            .filter(|(_, range)| range.end() == offset)
+            .map_or(0, |(_, range)| range.len)
+    }
+
     pub(super) fn report(&self, stop: Stop) -> Report {
         let missing = gaps(self.size, self.saved.values().copied());
         Report {
