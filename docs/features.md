@@ -30,7 +30,8 @@ status in the table as work moves and add an issue or PR link when there is one.
 | Clone a BitLocker volume to an unencrypted target | Pie in the sky | Offer an optional clone mode that unlocks the source with its stored key and writes an unencrypted destination. Explore filesystem consistency and Windows bootability. |
 | Native Windows mounting | Wishful | Explore a Windows driver that presents supported Simulacrum image files as read-only disks so their volumes can be opened in Explorer. Document the existing native route for standalone VHDX. |
 | Allocation-aware imaging and cloning | Wishful | Prototype with a synthetic NTFS fixture. Fall back to raw copying when allocation metadata is unreadable, unsupported, or encrypted. |
-| Smaller-target migration | Wishful | Explore a dry run that explains which partitions can fit or shrink and how the resulting layout would change. |
+| Clone to a smaller drive | Wishful | Automatically shrink supported Windows volumes to fit when their data and required partitions fit. Handle cases involving hibernation files or other immovable data without asking the operator to delete files or shrink the source manually. Preview the layout, leave the source unchanged, and verify the cloned Windows installation boots. |
+| Clone to a larger drive | Wishful | Offer to grow a selected Windows volume as part of cloning, including layouts with a recovery partition after it. Update both the partition layout and filesystem. For GPT disks, verify the backup GPT is at the end of the destination. Confirm Windows reports the expanded capacity and boots with the source disconnected. |
 | Compressed archive packaging | Wishful | Measure savings and restore speed on representative images. Keep an independently documented extraction path and verify permanent archive fixtures. |
 
 ## Repair-bench ideas
@@ -42,6 +43,13 @@ status in the table as work moves and add an issue or PR link when there is one.
 | Job summary for repair tickets | Wishful | Copy a short summary of bytes recovered, unresolved gaps, and verification results. Leave customer filenames out of the summary by default. |
 | Destination space estimate | Wishful | Show worst-case workspace and export requirements before a job starts. Recheck space before starting export. |
 | Recover a disk that stalls the bench PC | Pie in the sky | Explore a separate acquisition host for cases where a failing drive or driver blocks the main workstation. |
+
+## Longer-term bench tools
+
+| Feature | Status | Current state or next step |
+| --- | --- | --- |
+| Standalone partition tools | Wishful | Explore inspecting, moving, shrinking, and extending partitions from the app. Evaluate integrating an established partition tool as a backend. Require a layout preview, explicit target confirmation, and post-operation verification. |
+| File recovery from damaged filesystems | Wishful | Explore recovering files from disk images or recovery archives with an established tool integrated into the app. Start with read-only scans and extraction to separate healthy storage. |
 
 ## Release validation
 
