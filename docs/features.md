@@ -82,7 +82,6 @@ may lose their original names and directory structure.
 | --- | --- | --- |
 | Explain the smallest safe destination | Reasonable | Show the minimum size separately for an exact copy and for a supported resized clone. Pinpoint the limiting partition, filesystem constraint, or encryption state before any destination writes. |
 | Clone and restore acceptance report | Reasonable | Record separate results for read-back verification, GPT and filesystem geometry, expected EFI and recovery partitions, and Windows boot. Mark checks that were skipped or unavailable. |
-| Preview resize against a disposable VHDX | Wishful | Run the planned layout changes against a virtual target, then validate or test-boot it before choosing whether to write a physical disk. |
 | Prioritize customer folders during recovery | Pie in the sky | If the partial image contains enough filesystem metadata, prioritize extents for named folders during the next pass. Report recovered, missing, and unknown coverage for those folders. |
 | Compare USB and SATA recovery attempts | Wishful | Record read latency, timeouts, and disconnects by adapter across a job. Show whether a connection change improved access while requiring fresh identity confirmation before resume. |
 
@@ -93,6 +92,7 @@ may lose their original names and directory structure.
 | Windows VM power cut and resume | Planned | Record the storage cache configuration and results from the [power-off matrix](windows-powercut.md). |
 | Physical hot-swap and identity handling | Planned | Exercise active reads, disconnect, reconnect, and resume with USB and SATA. Try a second disk of the same capacity. |
 | Physical restore and clone | Planned | Use specifically authorized disposable targets. Cover 512-byte and 4 KiB logical sectors, GPT and MBR, and boot with the original disconnected. |
+| Resize regression tests on virtual disks | Planned | Exercise larger-to-smaller and smaller-to-larger clones with disposable VHDX targets. Verify partition boundaries, filesystem capacity as seen by Windows, and GPT placement where applicable. Use bootable fixtures to check Windows boot. |
 | Recovery defaults and throughput | Planned | Measure healthy throughput and useful recovery on damaged regions before tuning timeouts, retries, and checkpoints. |
 
 Every archive format Simulacrum releases must remain restorable without
