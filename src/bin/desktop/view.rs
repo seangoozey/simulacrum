@@ -188,6 +188,7 @@ impl Desktop {
                         path_field(ui, native, "Recovery job folder", &mut self.job, Picker::Folder);
                         path_field(ui, native, "New archive folder", &mut self.export, Picker::ArchiveParent);
                         muted(ui, "Choose a parent folder and edit the archive name as needed. Keep the image and report together.");
+                        ui.checkbox(&mut self.salvage, "Export verified blocks if any output checkpoint fails");
                     }
                     ArchiveMode::Verify => path_field(ui, native, "Archive folder", &mut self.archive, Picker::Folder),
                     ArchiveMode::Restore => {
@@ -517,6 +518,10 @@ fn display_report(ui: &mut Ui, report: &Report) {
         ("Missing ranges", &report.missing),
         ("Unreadable sectors", &report.unreadable),
         ("Suspect after interruption", &report.suspect),
+        (
+            "Output blocks that failed verification",
+            &report.damaged_output,
+        ),
     ] {
         if ranges.is_empty() {
             continue;

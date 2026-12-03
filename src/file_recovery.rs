@@ -38,8 +38,12 @@ pub fn status(directory: &Path) -> io::Result<bool> {
     Ok(print_report(job.size(), job.report()))
 }
 
-pub fn export(directory: &Path, output: &Path) -> io::Result<bool> {
-    let job = FileJob::snapshot(directory)?;
+pub fn export(directory: &Path, output: &Path, salvage: bool) -> io::Result<bool> {
+    let job = if salvage {
+        FileJob::salvage_snapshot(directory)?
+    } else {
+        FileJob::snapshot(directory)?
+    };
     let image = job.export(output)?;
     println!(
         "Published {image} with recovery.tsv in {}.",
@@ -57,6 +61,10 @@ pub fn print_report(size: u64, report: &Report) -> bool {
         ("Missing", &report.missing),
         ("Unreadable on last sector attempt", &report.unreadable),
         ("Suspect after interruption", &report.suspect),
+        (
+            "Output failed checkpoint verification",
+            &report.damaged_output,
+        ),
     ] {
         for range in ranges {
             println!(

@@ -90,6 +90,7 @@ struct Desktop {
     duration: u64,
     retry: bool,
     allow_partial: bool,
+    salvage: bool,
     active: Option<Active>,
     progress: Option<Progress>,
     outcome: Option<Result<Outcome, String>>,
@@ -124,6 +125,7 @@ impl Desktop {
             duration: 300,
             retry: false,
             allow_partial: false,
+            salvage: false,
             active: None,
             progress: None,
             outcome: None,
@@ -309,6 +311,7 @@ impl Desktop {
             ArchiveMode::Export => Action::Export {
                 job: self.job.path()?,
                 destination: self.export.path()?,
+                salvage: self.salvage,
             },
             ArchiveMode::Verify => Action::Verify(self.archive.path()?),
             ArchiveMode::Restore => Action::Restore {

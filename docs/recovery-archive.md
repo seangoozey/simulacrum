@@ -49,3 +49,10 @@ Simulacrum verifies this format with `verify-archive`. Use
 `restore-archive --allow-partial` only when the missing ranges are acceptable
 for the intended use. The raw restore preserves the archived placeholder
 zeros and does not recreate data listed as missing.
+
+If a working job's output digest differs from a checkpoint, use
+`export-job <job-directory> <new-archive-directory> --salvage` or enable
+**Export verified blocks if any output checkpoint fails** in the desktop app.
+The export checks the other checkpoints, publishes matching blocks, and records
+each affected block as missing. The output and journal in the original job are
+preserved. Journal corruption and unreadable storage still stop the export.

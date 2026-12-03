@@ -128,6 +128,7 @@ pub struct Report {
     pub missing: Vec<Range>,
     pub unreadable: Vec<Range>,
     pub suspect: Vec<Range>,
+    pub damaged_output: Vec<Range>,
 }
 
 impl Report {

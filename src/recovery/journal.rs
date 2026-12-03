@@ -28,6 +28,13 @@ const DEFER: u8 = 6;
 const BAD_SECTOR: u8 = 7;
 const RETRY_CURSOR: u8 = 8;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Replay {
+    Resume,
+    Verify,
+    Salvage,
+}
+
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -231,11 +238,21 @@ impl JournalJob<File> {
             ));
         }
         let mut job = Self::new(journal, output, size, Some(sector));
-        job.replay(true)?;
+        job.replay(Replay::Resume)?;
         Ok(job)
     }
 
     pub fn snapshot(directory: &Path) -> io::Result<super::JobSnapshot> {
+        Self::read_snapshot(directory, Replay::Verify)
+    }
+
+    /// Verify the journal and exclude recovered blocks whose output digest
+    /// differs. The resulting snapshot leaves the recovery job untouched.
+    pub fn salvage_snapshot(directory: &Path) -> io::Result<super::JobSnapshot> {
+        Self::read_snapshot(directory, Replay::Salvage)
+    }
+
+    fn read_snapshot(directory: &Path, replay: Replay) -> io::Result<super::JobSnapshot> {
         check_regular_directory(directory)?;
         let open = |name: &str| {
             let path = directory.join(name);
@@ -259,8 +276,13 @@ impl JournalJob<File> {
             return Err(invalid("recovery output size changed"));
         }
         let mut job = Self::new(journal, output, header.size, header.sector);
-        job.replay(false)?;
-        let report = job.report(Stop::Incomplete);
+        let damaged = job.replay(replay)?;
+        for range in &damaged {
+            job.saved.remove(&range.offset);
+            job.saved_bytes -= range.len;
+        }
+        let mut report = job.report(Stop::Incomplete);
+        report.damaged_output = damaged;
         Ok(super::JobSnapshot::new(
             job.journal,
             job.output,
@@ -316,7 +338,7 @@ impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
             verification: Vec::new(),
         };
         let mut job = Self::new(journal, output, size, Some(sector));
-        job.replay(true)?;
+        job.replay(Replay::Resume)?;
         Ok(job)
     }
 
@@ -332,7 +354,7 @@ impl<T: RestoreTarget> JournalJob<TargetOutput<T>> {
         self.failed_probes.clear();
         self.retry_cursor = 0;
         self.pending = None;
-        self.replay(false)?;
+        self.replay(Replay::Verify)?;
         if !self.report(Stop::Incomplete).missing.is_empty() {
             return Err(invalid(
                 "clone verification found uncommitted target ranges",
@@ -440,11 +462,12 @@ impl<T: RecoveryOutput> JournalJob<T> {
         Ok(())
     }
 
-    fn replay(&mut self, repair_tail: bool) -> io::Result<()> {
+    fn replay(&mut self, mode: Replay) -> io::Result<Vec<Range>> {
         let total = self.journal.metadata()?.len();
         let mut position = self.journal.stream_position()?;
         let mut record = [0; RECORD];
         let mut buffer = Vec::new();
+        let mut damaged = Vec::new();
         while total - position >= RECORD as u64 {
             self.journal.read_exact(&mut record)?;
             if digest(&record[..49]) != record[49..] {
@@ -466,7 +489,18 @@ impl<T: RecoveryOutput> JournalJob<T> {
                     buffer.resize(range.len as usize, 0);
                     self.output.read_into(range.offset, &mut buffer)?;
                     if digest(&buffer) != record[17..49] {
-                        return Err(invalid("checkpoint does not match recovered output"));
+                        if mode != Replay::Salvage {
+                            return Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!(
+                                    "checkpoint does not match recovered output at byte {}",
+                                    range.offset
+                                ),
+                            ));
+                        }
+                        // Retain the historical commit while validating state
+                        // transitions. The read-only snapshot removes it after replay.
+                        damaged.push(range);
                     }
                     self.remember_saved(range);
                 }
@@ -509,12 +543,12 @@ impl<T: RecoveryOutput> JournalJob<T> {
             }
             position += RECORD as u64;
         }
-        if position != total && repair_tail {
+        if position != total && mode == Replay::Resume {
             self.journal.set_len(position)?;
             self.journal.sync_all()?;
         }
         self.journal.seek(SeekFrom::Start(position))?;
-        Ok(())
+        Ok(damaged)
     }
 
     fn append(&mut self, kind: u8, range: Range, data_hash: [u8; 32]) -> io::Result<()> {
@@ -660,6 +694,7 @@ impl<T: RecoveryOutput> JournalJob<T> {
             missing,
             unreadable: self.unreadable.values().copied().collect(),
             suspect: self.suspect.values().copied().chain(self.pending).collect(),
+            damaged_output: Vec::new(),
         }
     }
 }

@@ -39,6 +39,7 @@ pub(super) enum Action {
     Export {
         job: PathBuf,
         destination: PathBuf,
+        salvage: bool,
     },
     Verify(PathBuf),
     Restore {
@@ -98,8 +99,16 @@ impl Action {
                     report,
                 })
             }
-            Self::Export { job, destination } => {
-                let snapshot = FileJob::snapshot(&job)?;
+            Self::Export {
+                job,
+                destination,
+                salvage,
+            } => {
+                let snapshot = if salvage {
+                    FileJob::salvage_snapshot(&job)?
+                } else {
+                    FileJob::snapshot(&job)?
+                };
                 let name = snapshot.export(&destination)?;
                 Ok(Outcome::Job {
                     subject: format!("Exported {name}"),
@@ -300,6 +309,7 @@ mod tests {
         execute(Action::Export {
             job,
             destination: archive.clone(),
+            salvage: false,
         });
         let verified = execute(Action::Verify(archive.clone()));
         assert!(

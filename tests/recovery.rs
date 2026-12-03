@@ -381,6 +381,60 @@ fn cli_reopens_job_and_rejects_changed_output() {
 }
 
 #[test]
+fn salvage_exports_verified_blocks_without_changing_a_damaged_job() {
+    use simulacrum::archive::Archive;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let directory = scratch.path().join("job");
+    let archive_path = scratch.path().join("archive");
+    let restored = scratch.path().join("salvaged.raw");
+    let mut disk = Disk::new(16);
+    {
+        let mut job = FileJob::open(&directory, disk.bytes.len() as u64, [1; 32]).unwrap();
+        assert_eq!(
+            recover(&mut job, &mut disk, limits()).unwrap().stop,
+            Stop::Complete
+        );
+    }
+    let raw = directory.join("recovered.raw");
+    let journal = directory.join("ranges.log");
+    let mut damaged = disk.bytes.clone();
+    damaged[2520] ^= 0xFF;
+    fs::write(&raw, &damaged).unwrap();
+    let log = fs::read(&journal).unwrap();
+    let export = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_simulacrum"));
+        command.arg("export-job").arg(&directory).arg(&archive_path);
+        command
+    };
+    assert!(!export().output().unwrap().status.success());
+    assert!(!archive_path.exists());
+    let result = export().arg("--salvage").output().unwrap();
+    assert_eq!(result.status.code(), Some(3));
+    assert!(
+        String::from_utf8_lossy(&result.stdout)
+            .contains("Output failed checkpoint verification: offset 2048")
+    );
+    assert_eq!(fs::read(&raw).unwrap(), damaged);
+    assert_eq!(fs::read(&journal).unwrap(), log);
+    let archive = Archive::open(&archive_path).unwrap();
+    archive.verify().unwrap();
+    assert_eq!(archive.recovered(), 6144);
+    assert!(archive.restore(&restored, false).is_err());
+    archive.restore(&restored, true).unwrap();
+    let output = fs::read(restored).unwrap();
+    assert_eq!(&output[..2048], &disk.bytes[..2048]);
+    assert_eq!(&output[2048..4096], &[0; 2048]);
+    assert_eq!(&output[4096..], &disk.bytes[4096..]);
+
+    // A bad interior journal record must still fail even in salvage mode.
+    let mut corrupted_log = log;
+    corrupted_log[90] ^= 0xFF;
+    fs::write(journal, corrupted_log).unwrap();
+    assert!(FileJob::salvage_snapshot(&directory).is_err());
+}
+
+#[test]
 fn partial_archive_excludes_uncommitted_output_and_retains_bad_sectors() {
     use sha2::{Digest, Sha256};
     let scratch = tempfile::tempdir().unwrap();

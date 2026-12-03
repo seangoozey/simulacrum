@@ -68,6 +68,9 @@ checkpoint. Treat power loss the same way.
   by the checkpoint before further I/O. If the output cannot substantiate a
   checkpoint, fall back to a valid one or flag affected ranges as uncertain.
   Never report uncertain or uncommitted bytes as recovered.
+- If a working-image block has a digest mismatch, an explicit salvage export
+  can produce a partial archive from the other verified blocks and report the
+  excluded bytes as missing. The working job is preserved for investigation.
 - Bound the amount of work that may need to be repeated by checkpointing
   periodically. If the recovery storage cannot confirm durable writes, pause
   the job and report the problem.
