@@ -8,7 +8,7 @@ The [Simulacrum Bench Mockups in Canva](https://www.canva.com/design/DAHcp9NCDJw
 
 | Component | Visual specification |
 |---|---|
-| Shell | 1381 × 864 Canva reference canvas, native Windows title bar, dark #172A31 app header with white name and a right-aligned Settings gear in the proposed design. The implemented header shows the package version. White 176 px rail with Recovery, Archives and Devices. Active entry uses mint #DCEFE8 and bold text. Add physical workflows when ready. |
+| Shell | The app opens with a 1381 × 864 content area at 100% scaling, matching the Canva canvas. Its minimum content area is 780 × 550. The native title bar sits above a dark #172A31 header with a Settings gear. The white navigation rail highlights the active entry in mint #DCEFE8. Physical write workflows remain in the CLI. |
 | Workspace | Pale #ECF1F2 background, 24 px inset, 16 px section spacing. White cards with #D2DEE0 1 px borders, 6 px corners and 16 px inset. Stack source above target at narrow widths. |
 | Type | Segoe UI or close substitute. 28 px page title, 16 px card heading, 14 px body, 12 px helper. #172A31 text, #42585F secondary. Tabular byte totals and monospace fingerprints, hashes, technical logs and offsets. |
 | Controls | Teal #0E6C60 primary button, outlined secondary, red #9B272B target-named overwrite. Center button text vertically. Disabled control with adjacent reason and visible keyboard focus. Segmented mode pickers, exceptional checkboxes off by default, uppercase-free field labels. |
@@ -19,7 +19,7 @@ The [Simulacrum Bench Mockups in Canva](https://www.canva.com/design/DAHcp9NCDJw
 
 ## Capacity display
 
-**Design convention.** Use binary capacity units (KiB, MiB, GiB and TiB as appropriate) in disk selection, recovery maps and summaries, archive screens, and clone and restore review. The current desktop formatter uses B, MiB and GiB, and some archive results show raw byte counts.
+**Design convention.** The desktop formats capacities in B, KiB, MiB, GiB and TiB. Exact byte offsets and lengths remain available in range details and reports.
 
 **Future consideration.** Show both decimal and binary capacities for physical disks, for example **1 TB · 931.32 GiB**. The decimal value helps operators match the drive in the UI to the capacity printed on its label. The binary value keeps the same disk recognizable elsewhere in the app. Review placement in device rows and source and target details at the minimum window width before adopting dual labels.
 
@@ -29,12 +29,12 @@ Use exact byte capacity and sector geometry for clone and restore eligibility. T
 
 | ID · Surface | Status | Subelements and appearance |
 |---|---|---|
-| R01 · Recovery from raw file | Complete engine · desktop preview | Recovery heading and short helper. White setup card with Raw file / Windows disk segmented selector, raw source and job folder pickers, healthy-storage helper, numeric seconds limit (current UI), unchecked Retry suspect ranges and teal Start or resume. |
+| R01 · Recovery from raw file | Complete engine · desktop preview | Recovery heading and short helper. White setup card with Raw file / Windows disk segmented selector, raw source and job folder pickers, healthy-storage helper, optional time limit, unchecked Retry suspect ranges and teal Start or resume. |
 | R02 · Recent jobs | Desktop preview | Collapsible list above setup, each row showing full path and Use folder. Load the job folder and clear stale source/retry selection. Amber inline history error. |
 | R03 · Recovery from Windows disk | WIP physical · desktop preview | Reuse R01 with disk picker replacing file input. Refresh, available count, source eligibility helper and mint selection row. Show elevation and read-only/offline requirements. |
-| D01 · Devices | Desktop preview · WIP physical | Refresh and count above scrollable inventory, selected fingerprint below, Use selected disk for recovery action. Scanning, empty, metadata failure, automatic-refresh failure and missing/ambiguous identity variants. |
+| D01 · Devices | Desktop preview · WIP physical | Refresh and attached count above the disk, model, capacity, bus, and identity table. Selected devices show the copyable full fingerprint and logical sector size. Incomplete inventory blocks selection. An active job can defer a refresh. |
 | J01 · Active job | Desktop preview | Shared card across pages. Title left, Pause right only for stoppable recovery. Opening spinner. Phase title, next offset and progress for fingerprint, revalidation, sweep, refinement and retry. Pause-pending line and disabled Pause during current work. |
-| J02 · Job report | Desktop preview | Result title and folder, bytes recovered / total, and label for complete, incomplete, time limit, pause or unavailable source. Current UI expands Missing, Unreadable, Suspect and Damaged output into offset lists. The Canva design leads with disk coverage and regional summaries (see below). Include paused-before-copy and red operation failure variants. |
+| J02 · Job report | Desktop preview | Status banner, capacity cards, disk coverage, largest unreadable region, exact range details, copyable summary, and a separate TSV range report. A physical source that becomes unavailable can be checked again from Devices. |
 | A01 · Inspect job | Desktop preview | Four archive tabs. Job-folder picker and Inspect job button. J02 displays job path and range report. |
 | A02 · Export archive | Complete engine · desktop preview | Job and new archive folder pickers, parent selection and editable name, image/report pairing helper, unchecked salvage verified blocks option, Export archive button. Result shows output folder and coverage. |
 | A03 · Verify archive | Complete engine · desktop preview | Archive-folder picker and Verify archive. Result shows path and coverage. Verified partial coverage stays amber. Integrity failure is red. |
@@ -50,7 +50,7 @@ Show the reason the operation stopped, how much durable progress was saved, and 
 
 ## Settings and job defaults
 
-Settings is a planned desktop surface represented by the header gear and three tabs in Canva. Save changes, Cancel and Restore defaults appear consistently. Keep tuning values at Automatic until bench testing defines defaults.
+The Settings gear opens implemented recovery settings. The optional overall time limit can be saved as a per-user default, and recovery safeguards remain automatic. The additional settings groups shown in Canva are planned. Keep tuning values at Automatic until bench testing defines defaults.
 
 | ID · Group | Controls and behavior |
 |---|---|
@@ -60,13 +60,13 @@ Settings is a planned desktop surface represented by the header gear and three t
 | P04 · Device disconnects | Notify only, offer Resume, or resume automatically after verifying the original drive. Proposed default offers Resume after validation. Keep ambiguous identities blocked. |
 | P05 · Reports | Opt-in automatic job summary and default report folder. Full byte-range export remains on demand. |
 
-Overall elapsed time is an optional per-job stop condition, off by default in the design. The current desktop and CLI still use elapsed limits. Label override scope so changes to defaults do not silently alter an active or resumed job.
+The desktop overall elapsed limit is off by default, with a per-job override. The CLI keeps its current elapsed default. The no-progress budget and individual request deadline apply even when the overall limit is off.
 
 ## Additional surfaces found in code
 
 | ID · Surface | Current behavior and design consequence |
 |---|---|
-| E01 · Window close during work | Active work cancels native close. Recovery requests pause, while non-stoppable work stays open. Show whether the app is waiting for an in-flight step, finishing a non-stoppable step, or ready to close. Existing UI has pause-pending text and no dedicated close dialog. |
+| E01 · Window close during work | The close dialog shows whether the app is waiting for a recovery pause, finishing an operation, or ready to close. Recovery requests pause and archive operations and range exports can finish before closing. |
 | E02 · Recent job history | Loads asynchronously from the Windows user profile and displays up to eight entries. It can remember paths to absent jobs and can fail to read or save. Preserve manual Browse, distinguish loading and unavailable states, and describe history errors without implying job-data loss. |
 | E03 · Device refresh lifecycle | Refresh and arrival/removal events clear selection. Refresh is deferred during active work or an existing scan. A partial metadata scan can list devices while blocking selection. Explain why selection or Refresh is disabled, show manual refresh after watcher failure, and make reselection explicit. |
 | E04 · File picker and path validation | Export uses a parent folder chooser and appends a suggested archive subfolder name. Raw restore uses a Save As filter. Native picker cancellation preserves the current path; editing the field clears the previously picked path. Show occupied or unsafe destinations beside the affected field and keep full paths available. |
@@ -116,4 +116,5 @@ Overall elapsed time is an optional per-job stop condition, off by default in th
 - Maintain independent labels for recovered coverage, integrity verification and verified bootability. Preserve missing ranges through partial export and restore.
 - Review layouts with healthy imaging, failing-source reconnect, ambiguous same-capacity disks and partial archive verify/restore. Real hardware and crash validation remain release gates.
 - The current mockup set includes the component sheet, core workspaces, active recovery and disk-coverage results, physical restore and clone, and all three Settings tabs.
-- Layout review in the running app at 1080 × 740 and 780 × 550 remains open. Verify centered button text, long paths, large numbers, keyboard traversal, and coverage status without relying on color alone. Update the affected Canva layouts and components when app testing reveals a design problem. Keep the larger Canva canvas.
+- Review layout changes in the running app at 1381 × 864 and 780 × 550. Verify centered action labels, long paths, large numbers, keyboard traversal, and coverage status without relying on color alone. Update the affected Canva layouts and components when app testing reveals a design problem. Keep the larger Canva canvas.
+- The current pass checked the full-size inventory and partial-archive result, plus raw-file recovery and Settings at minimum size. Compact spacing keeps the Recovery action visible. Physical write mockups and the remaining Settings tabs are still planned.

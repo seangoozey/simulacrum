@@ -1,9 +1,12 @@
+mod coverage;
 mod history;
+mod preferences;
 mod tasks;
 mod view;
 
 use eframe::egui;
 use history::{History, VISIBLE_JOBS};
+use preferences::Preferences;
 use simulacrum::{
     operations::RecoveryOptions,
     recovery::Progress,
@@ -17,16 +20,25 @@ use std::{
 };
 use tasks::{Action, Active, DeviceWatch, Devices, Event, Outcome, RecoverySource};
 
+const DEFAULT_WINDOW_SIZE: [f32; 2] = [1381.0, 864.0];
+const MINIMUM_WINDOW_SIZE: [f32; 2] = [780.0, 550.0];
+
 pub fn run() -> eframe::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let smoke = match args.as_slice() {
         [flag, path] if flag == "--smoke-test" => Some(PathBuf::from(path)),
         _ => None,
     };
+    let initial_size =
+        if cfg!(debug_assertions) && args.len() == 1 && args[0] == "--layout-check-minimum" {
+            MINIMUM_WINDOW_SIZE
+        } else {
+            DEFAULT_WINDOW_SIZE
+        };
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1080.0, 740.0])
-            .with_min_inner_size([780.0, 550.0])
+            .with_inner_size(initial_size)
+            .with_min_inner_size(MINIMUM_WINDOW_SIZE)
             .with_visible(smoke.is_none()),
         ..Default::default()
     };
@@ -42,6 +54,7 @@ enum Page {
     Recover,
     Archives,
     Devices,
+    Settings,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -62,10 +75,14 @@ enum ArchiveMode {
 struct PathField {
     text: String,
     picked: Option<PathBuf>,
+    error: Option<&'static str>,
 }
 
 impl PathField {
     fn path(&self) -> Option<PathBuf> {
+        if self.error.is_some() {
+            return None;
+        }
         self.picked.clone().or_else(|| {
             let path = self.text.trim();
             (!path.is_empty()).then(|| PathBuf::from(path))
@@ -75,6 +92,7 @@ impl PathField {
     fn set(&mut self, path: PathBuf) {
         self.text = path.to_string_lossy().into_owned();
         self.picked = Some(path);
+        self.error = None;
     }
 }
 
@@ -88,12 +106,24 @@ struct Desktop {
     export: PathField,
     restored: PathField,
     duration: u64,
+    use_time_limit: bool,
+    preferences: Preferences,
+    settings_draft: Preferences,
+    settings_error: Option<String>,
+    settings_return_page: Page,
     retry: bool,
     allow_partial: bool,
     salvage: bool,
     active: Option<Active>,
     progress: Option<Progress>,
     outcome: Option<Result<Outcome, String>>,
+    operation_page: Page,
+    coverage_zoom: bool,
+    coverage_details: bool,
+    report_export: Option<mpsc::Receiver<io::Result<PathBuf>>>,
+    report_status: Option<Result<PathBuf, String>>,
+    close_pending: bool,
+    allow_close: bool,
     history: Option<History>,
     recent_jobs: Vec<PathBuf>,
     history_load: Option<mpsc::Receiver<io::Result<Vec<PathBuf>>>>,
@@ -123,12 +153,24 @@ impl Desktop {
             export: PathField::default(),
             restored: PathField::default(),
             duration: 300,
+            use_time_limit: false,
+            preferences: Preferences::default(),
+            settings_draft: Preferences::default(),
+            settings_error: None,
+            settings_return_page: Page::Recover,
             retry: false,
             allow_partial: false,
             salvage: false,
             active: None,
             progress: None,
             outcome: None,
+            operation_page: Page::Recover,
+            coverage_zoom: false,
+            coverage_details: false,
+            report_export: None,
+            report_status: None,
+            close_pending: false,
+            allow_close: false,
             history: None,
             recent_jobs: Vec::new(),
             history_load: None,
@@ -144,6 +186,14 @@ impl Desktop {
             smoke,
         };
         if desktop.smoke.is_none() {
+            match Preferences::load() {
+                Ok(preferences) => {
+                    desktop.preferences = preferences;
+                    desktop.duration = preferences.recovery_seconds;
+                    desktop.use_time_limit = preferences.recovery_limit;
+                }
+                Err(error) => desktop.settings_error = Some(error.to_string()),
+            }
             desktop.history = History::local();
             if let Some(history) = &desktop.history {
                 match tasks::load_history(history.clone(), context.clone()) {
@@ -174,6 +224,19 @@ impl Desktop {
     }
 
     fn pump(&mut self, context: &egui::Context) {
+        if let Some(export) = &self.report_export {
+            match export.try_recv() {
+                Ok(result) => {
+                    self.report_export = None;
+                    self.report_status = Some(result.map_err(|error| error.to_string()));
+                }
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    self.report_export = None;
+                    self.report_status = Some(Err(String::from("The report worker stopped.")));
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
         if let Some(load) = &self.history_load {
             match load.try_recv() {
                 Ok(Ok(loaded)) => {
@@ -211,7 +274,24 @@ impl Desktop {
                         self.history_error = Some(error.to_string())
                     }
                     Ok(Event::Finished(result)) => {
-                        self.outcome = Some(match result {
+                        if self.operation_page == Page::Archives
+                            && result
+                                .as_ref()
+                                .as_ref()
+                                .is_err_and(|error| error.kind() == io::ErrorKind::AlreadyExists)
+                            && let Some(field) = match self.archive_mode {
+                                ArchiveMode::Export => Some(&mut self.export),
+                                ArchiveMode::Restore => Some(&mut self.restored),
+                                _ => None,
+                            }
+                        {
+                            field.error = Some(
+                                "This path already exists. Choose a different name or folder.",
+                            );
+                            self.active = None;
+                            break;
+                        }
+                        self.outcome = Some(match *result {
                             Err(error)
                                 if active.stoppable
                                     && error.kind() == io::ErrorKind::Interrupted =>
@@ -279,11 +359,41 @@ impl Desktop {
     }
 
     fn start(&mut self, action: Action, context: &egui::Context) {
+        self.operation_page = self.page;
         self.outcome = None;
         self.progress = None;
+        self.coverage_zoom = false;
+        self.coverage_details = false;
+        self.report_status = None;
         match Active::start(action, context.clone(), self.history.clone()) {
             Ok(active) => self.active = Some(active),
             Err(error) => self.outcome = Some(Err(error.to_string())),
+        }
+    }
+
+    fn open_settings(&mut self) {
+        if self.page != Page::Settings {
+            self.settings_return_page = self.page;
+            self.settings_draft = self.preferences;
+            self.page = Page::Settings;
+        }
+    }
+
+    fn save_settings(&mut self) {
+        match self.settings_draft.save() {
+            Ok(()) => {
+                let old = self.preferences;
+                self.preferences = self.settings_draft;
+                if self.duration == old.recovery_seconds
+                    && self.use_time_limit == old.recovery_limit
+                {
+                    self.duration = self.preferences.recovery_seconds;
+                    self.use_time_limit = self.preferences.recovery_limit;
+                }
+                self.settings_error = None;
+                self.page = self.settings_return_page;
+            }
+            Err(error) => self.settings_error = Some(error.to_string()),
         }
     }
 
@@ -307,7 +417,11 @@ impl Desktop {
             source,
             job: self.job.path()?,
             options: RecoveryOptions {
-                duration: Duration::from_secs(self.duration),
+                duration: if self.use_time_limit {
+                    Duration::from_secs(self.duration)
+                } else {
+                    Duration::MAX
+                },
                 retry_interrupted: self.retry,
             },
         })
@@ -331,11 +445,15 @@ impl Desktop {
     }
 
     fn pause_if_closing(&mut self, context: &egui::Context) {
-        if context.input(|input| input.viewport().close_requested())
-            && let Some(active) = &self.active
+        if !self.allow_close
+            && context.input(|input| input.viewport().close_requested())
+            && (self.active.is_some() || self.report_export.is_some())
         {
             context.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            if active.stoppable {
+            self.close_pending = true;
+            if let Some(active) = &self.active
+                && active.stoppable
+            {
                 active.pause.store(true, Ordering::Release);
             }
         }

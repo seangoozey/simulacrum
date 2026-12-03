@@ -1,11 +1,8 @@
-use super::tasks::Outcome;
-use super::{ArchiveMode, Desktop, Page, PathField, SourceKind};
-use eframe::egui::{self, Color32, Frame, Layout, RichText, Ui, Vec2};
-use simulacrum::{
-    recovery::{Progress, Range, RecoveryPhase, Report, Stop},
-    windows_disks::Disk,
-};
-use std::sync::atomic::Ordering;
+mod results;
+
+use super::{ArchiveMode, Desktop, Page, PathField, Preferences, SourceKind};
+use eframe::egui::{self, Align, Color32, Frame, Layout, RichText, Ui, Vec2};
+use simulacrum::windows_disks::Disk;
 
 const CANVAS: Color32 = Color32::from_rgb(236, 241, 242);
 const WHITE: Color32 = Color32::from_rgb(255, 255, 255);
@@ -16,18 +13,55 @@ const ACCENT: Color32 = Color32::from_rgb(14, 108, 96);
 const HIGHLIGHT: Color32 = Color32::from_rgb(220, 239, 232);
 const WARNING: Color32 = Color32::from_rgb(149, 62, 13);
 const ERROR: Color32 = Color32::from_rgb(155, 39, 43);
+const PALE_AMBER: Color32 = Color32::from_rgb(255, 239, 214);
+const PALE_RED: Color32 = Color32::from_rgb(250, 225, 228);
+const PALE_NEUTRAL: Color32 = Color32::from_rgb(226, 233, 235);
+const FIELD: Color32 = Color32::from_rgb(236, 241, 242);
+const BOLD_FONT: &str = "Simulacrum Bold";
 
 pub(super) fn apply_style(context: &egui::Context) {
     context.set_theme(egui::Theme::Light);
+    let mut fonts = egui::FontDefinitions::default();
+    let family = egui::FontFamily::Proportional;
+    let mut bold = fonts.families.get(&family).cloned().unwrap_or_default();
+    if let Some(windows) = std::env::var_os("WINDIR") {
+        let fonts_dir = std::path::PathBuf::from(windows).join("Fonts");
+        if let Ok(data) = std::fs::read(fonts_dir.join("segoeui.ttf")) {
+            fonts
+                .font_data
+                .insert("Segoe UI".into(), egui::FontData::from_owned(data).into());
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .insert(0, "Segoe UI".into());
+        }
+        if let Ok(data) = std::fs::read(fonts_dir.join("segoeuib.ttf")) {
+            fonts
+                .font_data
+                .insert(BOLD_FONT.into(), egui::FontData::from_owned(data).into());
+            bold.insert(0, BOLD_FONT.into());
+        }
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(BOLD_FONT.into()), bold);
+    context.set_fonts(fonts);
     context.global_style_mut(|style| {
+        style
+            .text_styles
+            .insert(egui::TextStyle::Body, egui::FontId::proportional(14.0));
+        style
+            .text_styles
+            .insert(egui::TextStyle::Button, egui::FontId::proportional(14.0));
         style.spacing.item_spacing = Vec2::new(10.0, 9.0);
-        style.spacing.button_padding = Vec2::new(13.0, 7.0);
-        style.spacing.interact_size.y = 30.0;
+        style.spacing.button_padding = Vec2::new(14.0, 7.0);
+        style.spacing.interact_size.y = 32.0;
         style.visuals.override_text_color = Some(INK);
         style.visuals.selection.bg_fill = HIGHLIGHT;
         style.visuals.selection.stroke.color = ACCENT;
         style.visuals.panel_fill = CANVAS;
-        style.visuals.extreme_bg_color = Color32::from_rgb(240, 245, 245);
+        style.visuals.extreme_bg_color = FIELD;
         style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(244, 248, 248);
         style.visuals.widgets.hovered.weak_bg_fill = HIGHLIGHT;
     });
@@ -35,39 +69,71 @@ pub(super) fn apply_style(context: &egui::Context) {
 
 impl Desktop {
     pub(super) fn render(&mut self, root: &mut Ui, native: &eframe::Frame) {
+        let compact = root.available_width() < 900.0;
         egui::Panel::top("desktop-header")
-            .frame(Frame::new().fill(INK).inner_margin(16))
+            .exact_size(60.0)
+            .frame(
+                Frame::new()
+                    .fill(INK)
+                    .inner_margin(egui::Margin::symmetric(23, 0)),
+            )
             .show(root, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new("Simulacrum").color(WHITE).size(23.0).strong());
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(emphasized("Simulacrum").color(WHITE).size(26.0));
                     ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(format!("v{}", env!("CARGO_PKG_VERSION")))
-                                .color(Color32::from_rgb(189, 216, 213)),
-                        );
+                        let on_settings = self.page == Page::Settings;
+                        let settings =
+                            egui::Button::new(RichText::new("⚙").size(21.0).color(WHITE))
+                                .fill(if on_settings { ACCENT } else { INK })
+                                .stroke(egui::Stroke::NONE)
+                                .min_size(egui::vec2(36.0, 34.0))
+                                .corner_radius(3);
+                        let response = ui
+                            .add_enabled(self.active.is_none(), settings)
+                            .on_hover_text("Settings");
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(
+                                egui::Role::Button,
+                                self.active.is_none(),
+                                "Settings",
+                            )
+                        });
+                        if response.clicked() {
+                            self.open_settings();
+                        }
                     });
                 });
             });
 
         egui::Panel::left("desktop-navigation")
-            .exact_size(174.0)
+            .exact_size(171.0)
             .resizable(false)
             .frame(Frame::new().fill(WHITE).inner_margin(14))
             .show(root, |ui| {
+                ui.add_space(8.0);
+                ui.spacing_mut().item_spacing.y = 7.0;
                 for (page, label) in [
                     (Page::Recover, "Recovery"),
                     (Page::Archives, "Archives"),
                     (Page::Devices, "Devices"),
                 ] {
                     let selected = page == self.page;
-                    let mut button = egui::Button::new(RichText::new(label).strong())
-                        .min_size(Vec2::new(ui.available_width(), 33.0));
-                    if selected {
-                        button = button
-                            .fill(HIGHLIGHT)
-                            .stroke(egui::Stroke::new(1.0, BORDER));
-                    }
-                    if ui.add(button).clicked() {
+                    if ui
+                        .add_sized(
+                            [ui.available_width(), 37.0],
+                            egui::Button::new(())
+                                .left_text(if selected {
+                                    emphasized(label)
+                                } else {
+                                    RichText::new(label)
+                                })
+                                .fill(if selected { HIGHLIGHT } else { WHITE })
+                                .stroke(egui::Stroke::NONE)
+                                .corner_radius(2)
+                                .selected(selected),
+                        )
+                        .clicked()
+                    {
                         self.page = page;
                         if page == Page::Devices
                             && self.inventory.is_empty()
@@ -81,23 +147,41 @@ impl Desktop {
             });
 
         egui::CentralPanel::default()
-            .frame(Frame::new().fill(CANVAS).inner_margin(22))
+            .frame(Frame::new().fill(CANVAS).inner_margin(if compact {
+                egui::Margin::symmetric(22, 15)
+            } else {
+                egui::Margin::same(32)
+            }))
             .show(root, |ui| {
+                if compact {
+                    ui.spacing_mut().item_spacing.y = 5.0;
+                    ui.spacing_mut().interact_size.y = 29.0;
+                }
                 egui::ScrollArea::vertical()
                     .id_salt("workspace")
                     .show(ui, |ui| {
-                        ui.set_max_width(ui.available_width().min(900.0));
-                        match self.page {
-                            Page::Recover => self.recovery_page(ui, native),
-                            Page::Archives => self.archives_page(ui, native),
-                            Page::Devices => self.devices_page(ui),
-                        }
-                        if self.active.is_some() || self.outcome.is_some() {
-                            ui.add_space(8.0);
-                            self.job_panel(ui);
+                        ui.set_min_width(ui.available_width());
+                        let has_work = self.active.is_some() || self.outcome.is_some();
+                        if has_work && self.operation_page == self.page {
+                            self.operation_heading(ui);
+                            self.job_panel(ui, native);
+                        } else {
+                            match self.page {
+                                Page::Recover => self.recovery_page(ui, native),
+                                Page::Archives => self.archives_page(ui, native),
+                                Page::Devices => self.devices_page(ui),
+                                Page::Settings => self.settings_page(ui),
+                            }
+                            if self.active.is_some() {
+                                ui.add_space(12.0);
+                                self.job_panel(ui, native);
+                            }
                         }
                     });
             });
+        if self.close_pending {
+            self.close_dialog(root.ctx());
+        }
     }
 
     fn recovery_page(&mut self, ui: &mut Ui, native: &eframe::Frame) {
@@ -107,31 +191,41 @@ impl Desktop {
             "Copy readable data to a resumable job folder.",
         );
         if !self.recent_jobs.is_empty() || self.history_error.is_some() {
-            ui.add_enabled_ui(self.active.is_none(), |ui| {
-                ui.collapsing("Recent jobs", |ui| {
-                    if let Some(error) = &self.history_error {
-                        ui.colored_label(WARNING, format!("Recent jobs are unavailable. {error}"));
-                    }
-                    for path in &self.recent_jobs {
-                        ui.horizontal_wrapped(|ui| {
-                            if ui.button("Use folder").clicked() {
-                                self.job.set(path.clone());
-                                self.raw_source = PathField::default();
-                                self.selection = None;
-                                self.retry = false;
-                            }
-                            ui.label(path.display().to_string());
-                        });
-                    }
+            card(ui, |ui| {
+                ui.add_enabled_ui(self.active.is_none(), |ui| {
+                    ui.collapsing(RichText::new("Recent jobs").strong(), |ui| {
+                        if let Some(error) = &self.history_error {
+                            banner(
+                                ui,
+                                "Recent jobs unavailable",
+                                "Browse to the job folder to continue.",
+                                PALE_AMBER,
+                                WARNING,
+                            );
+                            ui.collapsing("Show details", |ui| muted(ui, error));
+                        }
+                        for path in &self.recent_jobs {
+                            ui.horizontal_wrapped(|ui| {
+                                if secondary(ui, "Use folder").clicked() {
+                                    self.job.set(path.clone());
+                                    self.raw_source = PathField::default();
+                                    self.selection = None;
+                                    self.retry = false;
+                                }
+                                ui.label(path.display().to_string());
+                            });
+                        }
+                    });
                 });
             });
+            ui.add_space(8.0);
         }
         card(ui, |ui| {
             ui.add_enabled_ui(self.active.is_none(), |ui| {
                 ui.label(RichText::new("Source").strong());
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.source_kind, SourceKind::Raw, "Raw file");
-                    if ui.selectable_value(&mut self.source_kind, SourceKind::Disk, "Windows disk").changed()
+                ui.horizontal_wrapped(|ui| {
+                    segment(ui, &mut self.source_kind, SourceKind::Raw, "Raw file");
+                    if segment(ui, &mut self.source_kind, SourceKind::Disk, "Windows disk")
                         && self.inventory.is_empty()
                     {
                         self.refresh(ui.ctx());
@@ -140,16 +234,26 @@ impl Desktop {
                 match self.source_kind {
                     SourceKind::Raw => path_field(ui, native, "Raw source file", &mut self.raw_source, Picker::File),
                     SourceKind::Disk => {
-                        muted(ui, "Select an offline or write-protected source. Disk access may require elevation.");
+                        if let Some(disk) = self.selected_disk() {
+                            Frame::new().fill(WHITE).stroke(egui::Stroke::new(1.0, BORDER)).inner_margin(16).show(ui, |ui| {
+                                ui.set_min_width(ui.available_width().min(690.0));
+                                ui.colored_label(ACCENT, RichText::new("Selected disk").strong());
+                                ui.label(RichText::new(format!("Disk {} · {}", disk.number, model(disk))).strong().size(20.0));
+                                muted(ui, &format!("{} · {} · {}-byte sectors", size(disk.bytes), bus(disk), disk.sector_bytes));
+                            });
+                        }
                         self.disk_picker(ui);
+                        muted(ui, "Select an offline or write-protected source. Disk access may require elevation.");
                     }
                 }
-                ui.separator();
+                ui.add_space(7.0);
                 path_field(ui, native, "Job folder", &mut self.job, Picker::Folder);
                 muted(ui, "Enter a new folder, or choose an existing job folder to resume. Use healthy storage.");
                 ui.horizontal(|ui| {
-                    ui.label("Run for at most");
-                    ui.add(egui::DragValue::new(&mut self.duration).range(1..=86_400).suffix(" seconds"));
+                    ui.checkbox(&mut self.use_time_limit, "Set a time limit for this job");
+                    if self.use_time_limit {
+                        ui.add(egui::DragValue::new(&mut self.duration).range(1..=86_400).suffix(" seconds"));
+                    }
                 });
                 ui.checkbox(&mut self.retry, "Retry suspect ranges from an interrupted job");
                 ui.add_space(4.0);
@@ -158,6 +262,57 @@ impl Desktop {
                     && let Some(action) = action
                 {
                     self.start(action, ui.ctx());
+                }
+            });
+        });
+    }
+
+    fn settings_page(&mut self, ui: &mut Ui) {
+        heading(ui, "Settings", "Defaults for new recovery jobs.");
+        card(ui, |ui| {
+            ui.label(RichText::new("Recovery").size(19.0).strong());
+            ui.horizontal_wrapped(|ui| {
+                ui.checkbox(
+                    &mut self.settings_draft.recovery_limit,
+                    "Set a time limit by default",
+                );
+                if self.settings_draft.recovery_limit {
+                    ui.add(
+                        egui::DragValue::new(&mut self.settings_draft.recovery_seconds)
+                            .range(1..=86_400)
+                            .suffix(" seconds"),
+                    );
+                }
+            });
+            muted(ui, "Change the limit for an individual job in Recovery.");
+        });
+        ui.add_space(10.0);
+        card(ui, |ui| {
+            ui.label(RichText::new("Automatic safeguards").size(19.0).strong());
+            muted(
+                ui,
+                "Read timeouts, bounded retry budgets, and the no-progress limit still apply.",
+            );
+            muted(
+                ui,
+                "The engine records in-flight ranges before reads and flushes data before committing recovered ranges.",
+            );
+        });
+        if let Some(error) = &self.settings_error {
+            ui.add_space(6.0);
+            banner(ui, "Settings unavailable", error, PALE_RED, ERROR);
+        }
+        ui.add_space(12.0);
+        ui.horizontal(|ui| {
+            if secondary(ui, "Restore defaults").clicked() {
+                self.settings_draft = Preferences::default();
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if primary(ui, "Save changes", true) {
+                    self.save_settings();
+                }
+                if secondary(ui, "Cancel").clicked() {
+                    self.page = self.settings_return_page;
                 }
             });
         });
@@ -178,10 +333,10 @@ impl Desktop {
                         (ArchiveMode::Verify, "Verify"),
                         (ArchiveMode::Restore, "Restore to file"),
                     ] {
-                        ui.selectable_value(&mut self.archive_mode, mode, label);
+                        segment(ui, &mut self.archive_mode, mode, label);
                     }
                 });
-                ui.separator();
+                ui.add_space(9.0);
                 match self.archive_mode {
                     ArchiveMode::Inspect => path_field(ui, native, "Recovery job folder", &mut self.job, Picker::Folder),
                     ArchiveMode::Export => {
@@ -195,6 +350,7 @@ impl Desktop {
                         path_field(ui, native, "Archive folder", &mut self.archive, Picker::Folder);
                         path_field(ui, native, "New raw file", &mut self.restored, Picker::NewFile);
                         ui.checkbox(&mut self.allow_partial, "Allow restoring a partial archive");
+                        muted(ui, "Missing source ranges are filled with zeros in a partial restore.");
                     }
                 }
                 ui.add_space(4.0);
@@ -216,7 +372,7 @@ impl Desktop {
         heading(
             ui,
             "Windows devices",
-            "Inspect disk numbers, capacity, and identity before selecting a source.",
+            "Review attached disks before selecting a source.",
         );
         card(ui, |ui| {
             self.disk_picker(ui);
@@ -225,15 +381,33 @@ impl Desktop {
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect();
+                ui.add_space(9.0);
                 ui.label(RichText::new("Selected identity").strong());
-                ui.label(RichText::new(identity).monospace().size(11.0))
-                    .on_hover_text("Hexadecimal disk fingerprint");
-                if self.active.is_none() && ui.button("Use selected disk for recovery").clicked() {
+                if let Some(disk) = self.selected_disk() {
+                    muted(ui, &format!("{}-byte logical sectors", disk.sector_bytes));
+                }
+                ui.horizontal_wrapped(|ui| {
+                    ui.add(
+                        egui::Label::new(RichText::new(&identity).monospace().size(12.0)).wrap(),
+                    );
+                    if secondary(ui, "Copy fingerprint").clicked() {
+                        ui.ctx().copy_text(identity);
+                    }
+                });
+                if primary(ui, "Use selected disk for recovery", self.active.is_none()) {
                     self.page = Page::Recover;
                     self.source_kind = SourceKind::Disk;
+                    self.outcome = None;
                 }
             }
         });
+    }
+
+    fn selected_disk(&self) -> Option<&Disk> {
+        let (number, fingerprint) = self.selection?;
+        self.inventory
+            .iter()
+            .find(|disk| disk.number == number && disk.fingerprint == Some(fingerprint))
     }
 
     fn disk_picker(&mut self, ui: &mut Ui) {
@@ -241,7 +415,7 @@ impl Desktop {
             if ui
                 .add_enabled(
                     self.active.is_none() && self.scan.is_none(),
-                    egui::Button::new("Refresh disks"),
+                    outlined("Refresh disks"),
                 )
                 .clicked()
             {
@@ -251,14 +425,41 @@ impl Desktop {
                 ui.spinner();
                 muted(ui, "Reading device metadata…");
             } else {
-                muted(ui, &format!("{} available", self.inventory.len()));
+                muted(ui, &format!("{} attached", self.inventory.len()));
             }
         });
-        if let Some(error) = &self.watch_error {
-            ui.colored_label(WARNING, format!("Automatic refresh unavailable: {error}"));
+        if self.refresh_needed && self.active.is_some() {
+            banner(
+                ui,
+                "Device change detected",
+                "Inventory refresh is queued until the active operation ends.",
+                PALE_NEUTRAL,
+                INK,
+            );
         }
-        for error in &self.scan_errors {
-            ui.colored_label(WARNING, format!("Device metadata unavailable: {error}"));
+        if let Some(error) = &self.watch_error {
+            banner(
+                ui,
+                "Automatic refresh unavailable",
+                "Use Refresh disks to check for device changes.",
+                PALE_AMBER,
+                WARNING,
+            );
+            ui.collapsing("Automatic refresh details", |ui| muted(ui, error));
+        }
+        if !self.scan_errors.is_empty() {
+            banner(
+                ui,
+                "Device scan incomplete",
+                "Refresh before selecting a disk. Windows could not identify every device.",
+                PALE_AMBER,
+                WARNING,
+            );
+            ui.collapsing("Device scan details", |ui| {
+                for error in &self.scan_errors {
+                    muted(ui, error);
+                }
+            });
         }
         if self.inventory.is_empty() && self.scan.is_none() {
             muted(ui, "Refresh to list attached disks.");
@@ -267,114 +468,93 @@ impl Desktop {
             .id_salt("device-list")
             .max_height(225.0)
             .show(ui, |ui| {
-                for disk in &self.inventory {
-                    let candidate = disk
-                        .fingerprint
-                        .map(|fingerprint| (disk.number, fingerprint));
-                    let eligible = self.scan_errors.is_empty()
-                        && self.scan.is_none()
-                        && self.active.is_none()
-                        && candidate.is_some();
-                    ui.add_enabled_ui(eligible, |ui| {
-                        let selected = candidate.is_some() && candidate == self.selection;
-                        if ui.selectable_label(selected, disk_label(disk)).clicked() {
-                            self.selection = candidate;
-                        }
-                    });
-                    if candidate.is_none() {
-                        muted(ui, "Missing or ambiguous identity");
-                    }
+                if self.inventory.is_empty() {
+                    return;
                 }
-            });
-    }
-
-    fn job_panel(&mut self, ui: &mut Ui) {
-        card(ui, |ui| {
-            if let Some(active) = &self.active {
-                let pausing = active.pause.load(Ordering::Acquire);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(active.title).strong().size(16.0));
-                    ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
-                        if active.stoppable
-                            && ui
-                                .add_enabled(!pausing, egui::Button::new("Pause"))
-                                .clicked()
+                let selected_number = self.selection.map(|(number, _)| number);
+                let selected_row = self
+                    .inventory
+                    .iter()
+                    .position(|disk| Some(disk.number) == selected_number)
+                    .map(|row| row + 1);
+                let usable =
+                    self.scan_errors.is_empty() && self.scan.is_none() && self.active.is_none();
+                let width = ui.available_width() - 45.0;
+                let sizes = [0.13, 0.28, 0.18, 0.12, 0.29].map(|fraction| width * fraction);
+                egui::Grid::new("disk-metadata")
+                    .num_columns(5)
+                    .spacing([8.0, 4.0])
+                    .min_row_height(34.0)
+                    .with_row_color(move |row, _| match row {
+                        0 => None,
+                        _ if Some(row) == selected_row => Some(HIGHLIGHT),
+                        _ => Some(FIELD),
+                    })
+                    .show(ui, |ui| {
+                        for (label, width) in ["Disk", "Model", "Capacity", "Bus", "Identity"]
+                            .iter()
+                            .zip(sizes)
                         {
-                            active.pause.store(true, Ordering::Release);
+                            disk_cell(ui, label, width, INK, true);
+                        }
+                        ui.end_row();
+                        for disk in &self.inventory {
+                            let candidate = disk
+                                .fingerprint
+                                .map(|fingerprint| (disk.number, fingerprint));
+                            let selected = candidate.is_some() && candidate == self.selection;
+                            let (status, color) = if candidate.is_none() {
+                                ("Missing or ambiguous", WARNING)
+                            } else if !usable {
+                                ("Selection unavailable", MUTED)
+                            } else if selected {
+                                ("Selected", ACCENT)
+                            } else {
+                                ("Identity available", MUTED)
+                            };
+                            ui.add_sized(
+                                [sizes[0], 30.0],
+                                egui::Label::new(format!("Disk {}", disk.number)).truncate(),
+                            );
+                            let name = model(disk);
+                            let response = ui
+                                .add_enabled_ui(usable && candidate.is_some(), |ui| {
+                                    ui.add_sized(
+                                        [sizes[1], 30.0],
+                                        egui::Button::new(name)
+                                            .frame(false)
+                                            .selected(selected)
+                                            .truncate(),
+                                    )
+                                })
+                                .inner
+                                .on_hover_text(disk_label(disk));
+                            if response.clicked() {
+                                self.selection = candidate;
+                            }
+                            disk_cell(ui, &size(disk.bytes), sizes[2], INK, false);
+                            disk_cell(ui, bus(disk), sizes[3], INK, false);
+                            disk_cell(ui, status, sizes[4], color, false);
+                            ui.end_row();
                         }
                     });
-                });
-                if let Some(progress) = self.progress {
-                    display_progress(ui, progress);
-                } else {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        muted(
-                            ui,
-                            if active.stoppable {
-                                "Opening the source and checking the job…"
-                            } else {
-                                "Working…"
-                            },
-                        );
-                    });
-                }
-                if pausing {
-                    muted(ui, "Waiting for the current step to finish before pausing.");
-                }
-                return;
-            }
-            match &self.outcome {
-                Some(Ok(Outcome::PausedBeforeRecovery)) => {
-                    ui.colored_label(WARNING, RichText::new("Paused during validation").strong());
-                    muted(
-                        ui,
-                        "Start again with the same source and job folder when ready.",
-                    );
-                }
-                Some(Ok(Outcome::Job {
-                    subject,
-                    path,
-                    report,
-                })) => {
-                    ui.label(RichText::new(subject).strong().size(16.0));
-                    muted(ui, &path.display().to_string());
-                    display_report(ui, report);
-                }
-                Some(Ok(Outcome::Archive {
-                    subject,
-                    path,
-                    recovered,
-                    total,
-                })) => {
-                    ui.label(RichText::new(*subject).strong().size(16.0));
-                    muted(ui, &path.display().to_string());
-                    ui.colored_label(
-                        if recovered == total { ACCENT } else { WARNING },
-                        format!("{} of {} source bytes recovered.", recovered, total),
-                    );
-                }
-                Some(Err(error)) => {
-                    ui.colored_label(ERROR, RichText::new("Operation could not finish").strong());
-                    ui.label(error);
-                }
-                None => {}
-            }
-        });
+            });
     }
 }
 
 fn heading(ui: &mut Ui, title: &str, detail: &str) {
-    ui.label(RichText::new(title).size(29.0).strong());
+    let compact = ui.available_width() < 650.0;
+    ui.label(emphasized(title).size(if compact { 28.0 } else { 32.0 }));
     muted(ui, detail);
-    ui.add_space(7.0);
+    ui.add_space(if compact { 7.0 } else { 12.0 });
 }
 
 fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let inset = if ui.available_width() < 650.0 { 16 } else { 24 };
     Frame::new()
         .fill(WHITE)
-        .corner_radius(10)
-        .inner_margin(17)
+        .corner_radius(4)
+        .inner_margin(inset)
         .stroke(egui::Stroke::new(1.0, BORDER))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
@@ -386,6 +566,65 @@ fn muted(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).color(MUTED));
 }
 
+fn emphasized(text: impl Into<String>) -> RichText {
+    RichText::new(text)
+        .family(egui::FontFamily::Name(BOLD_FONT.into()))
+        .strong()
+}
+
+fn banner(ui: &mut Ui, title: &str, detail: &str, fill: Color32, ink: Color32) {
+    Frame::new()
+        .fill(fill)
+        .inner_margin(14)
+        .corner_radius(2)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.label(emphasized(title).color(ink).size(16.0));
+            ui.label(RichText::new(detail).color(ink));
+        });
+}
+
+fn outlined(text: &str) -> egui::Button<'_> {
+    egui::Button::new(emphasized(text))
+        .fill(WHITE)
+        .stroke(egui::Stroke::new(1.0, BORDER))
+        .corner_radius(2)
+        .min_size(egui::vec2(0.0, 32.0))
+}
+
+fn secondary(ui: &mut Ui, text: &str) -> egui::Response {
+    ui.add(outlined(text))
+}
+
+fn segment<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, choice: T, label: &str) -> bool {
+    let checked = *value == choice;
+    if ui
+        .add(
+            outlined(label)
+                .fill(if checked { HIGHLIGHT } else { WHITE })
+                .selected(checked),
+        )
+        .clicked()
+        && !checked
+    {
+        *value = choice;
+        return true;
+    }
+    false
+}
+
+fn disk_cell(ui: &mut Ui, text: &str, width: f32, color: Color32, bold: bool) {
+    let mut label = RichText::new(text).color(color);
+    if bold {
+        label = emphasized(text).color(color);
+    }
+    ui.add_sized(
+        [width, 30.0],
+        egui::Label::new(label).halign(Align::Min).truncate(),
+    )
+    .on_hover_text(text);
+}
+
 fn primary(ui: &mut Ui, text: &str, enabled: bool) -> bool {
     let fill = if enabled {
         ACCENT
@@ -395,9 +634,11 @@ fn primary(ui: &mut Ui, text: &str, enabled: bool) -> bool {
     let ink = if enabled { WHITE } else { MUTED };
     ui.add_enabled(
         enabled,
-        egui::Button::new(RichText::new(text).strong().color(ink))
+        egui::Button::new(emphasized(text).color(ink))
             .fill(fill)
-            .min_size(Vec2::new(138.0, 35.0)),
+            .stroke(egui::Stroke::NONE)
+            .corner_radius(2)
+            .min_size(Vec2::new(138.0, 39.0)),
     )
     .clicked()
 }
@@ -419,17 +660,18 @@ fn path_field(
     ui.push_id(label, |ui| {
         let caption = ui.label(RichText::new(label).strong());
         ui.horizontal(|ui| {
-            let width = (ui.available_width() - 144.0).max(160.0);
+            let width = (ui.available_width() - 160.0).clamp(130.0, 690.0);
             let input = ui.add(egui::TextEdit::singleline(&mut field.text).desired_width(width));
             if input.labelled_by(caption.id).changed() {
                 field.picked = None;
+                field.error = None;
             }
             let button = if matches!(picker, Picker::ArchiveParent) {
                 "Choose parent…"
             } else {
                 "Browse…"
             };
-            if ui.button(button).clicked() {
+            if secondary(ui, button).clicked() {
                 let title = if matches!(picker, Picker::ArchiveParent) {
                     "Choose where to create the archive folder"
                 } else {
@@ -449,11 +691,28 @@ fn path_field(
                 }
             }
         });
+        if let Some(error) = field.error {
+            ui.colored_label(ERROR, error);
+        }
     });
 }
 
 pub(super) fn disk_label(disk: &Disk) -> String {
-    let bus = match disk.bus_type {
+    format!(
+        "Disk {} · {} · {} · {}",
+        disk.number,
+        model(disk),
+        size(disk.bytes),
+        bus(disk)
+    )
+}
+
+fn model(disk: &Disk) -> &str {
+    disk.model.as_deref().unwrap_or("Unknown model")
+}
+
+fn bus(disk: &Disk) -> &'static str {
+    match disk.bus_type {
         1 => "SCSI",
         3 => "ATA",
         7 => "USB",
@@ -462,101 +721,19 @@ pub(super) fn disk_label(disk: &Disk) -> String {
         14 | 15 => "Virtual",
         17 => "NVMe",
         _ => "Other bus",
-    };
-    format!(
-        "Disk {}   {}   {}   {bus}",
-        disk.number,
-        disk.model.as_deref().unwrap_or("Unknown model"),
-        size(disk.bytes)
-    )
+    }
 }
 
 fn size(bytes: u64) -> String {
-    const MIB: u64 = 1 << 20;
-    const GIB: u64 = 1 << 30;
-    if bytes >= GIB {
-        format!("{:.1} GiB", bytes as f64 / GIB as f64)
-    } else if bytes >= MIB {
-        format!("{:.1} MiB", bytes as f64 / MIB as f64)
-    } else {
-        format!("{bytes} B")
-    }
-}
-
-fn display_progress(ui: &mut Ui, progress: Progress) {
-    let (phase, action) = match progress.phase {
-        RecoveryPhase::HashSource => ("Fingerprinting raw source", "hashed"),
-        RecoveryPhase::VerifyOutput => ("Verifying saved blocks", "revalidated"),
-        RecoveryPhase::Sweep => ("Reading reachable regions", "committed"),
-        RecoveryPhase::Refine => ("Checking smaller unread regions", "committed"),
-        RecoveryPhase::RetryKnown => ("Retrying unreadable sectors", "committed"),
-    };
-    let processed = progress.processed_bytes();
-    muted(ui, &format!("{phase} at byte {}", progress.next_offset));
-    ui.add(
-        egui::ProgressBar::new(processed as f32 / progress.total_bytes as f32)
-            .fill(ACCENT)
-            .show_percentage(),
-    );
-    muted(
-        ui,
-        &format!(
-            "{} of {} {action}",
-            size(processed),
-            size(progress.total_bytes)
-        ),
-    );
-}
-
-fn display_report(ui: &mut Ui, report: &Report) {
-    let (label, color) = match report.stop {
-        Stop::Complete => ("Complete", ACCENT),
-        Stop::Incomplete => ("Incomplete", WARNING),
-        Stop::TimeLimit => ("Run limit reached", WARNING),
-        Stop::Cancelled => ("Paused", WARNING),
-        Stop::Unavailable(_) => ("Source unavailable", ERROR),
-    };
-    ui.colored_label(
-        color,
-        format!(
-            "{label} · {} of {} recovered",
-            size(report.recovered_bytes),
-            size(report.total_bytes())
-        ),
-    );
-    for (caption, ranges) in [
-        ("Missing ranges", &report.missing),
-        ("Unreadable sectors", &report.unreadable),
-        ("Suspect after interruption", &report.suspect),
-        (
-            "Output blocks that failed verification",
-            &report.damaged_output,
-        ),
+    for (factor, unit) in [
+        (1u64 << 40, "TiB"),
+        (1 << 30, "GiB"),
+        (1 << 20, "MiB"),
+        (1 << 10, "KiB"),
     ] {
-        if ranges.is_empty() {
-            continue;
+        if bytes >= factor {
+            return format!("{:.1} {unit}", bytes as f64 / factor as f64);
         }
-        ui.collapsing(format!("{caption} ({})", ranges.len()), |ui| {
-            list_ranges(ui, ranges)
-        });
     }
-}
-
-fn list_ranges(ui: &mut Ui, ranges: &[Range]) {
-    egui::ScrollArea::vertical().max_height(160.0).show_rows(
-        ui,
-        18.0,
-        ranges.len(),
-        |ui, visible| {
-            for range in &ranges[visible] {
-                ui.label(
-                    RichText::new(format!(
-                        "Byte offset {} · length {}",
-                        range.offset, range.len
-                    ))
-                    .monospace(),
-                );
-            }
-        },
-    );
+    format!("{bytes} B")
 }

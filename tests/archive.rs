@@ -1,4 +1,5 @@
 use sha2::{Digest, Sha256};
+use simulacrum::{archive::Archive, recovery::Range};
 use std::{
     fs,
     path::Path,
@@ -60,10 +61,18 @@ fn partial_restore_requires_opt_in_and_preserves_zeros() {
             &bytes,
             "partial",
             512,
-            "missing\t512\t512\nsuspect\t512\t512\n",
+            "missing\t512\t512\nsuspect\t512\t512\nunreadable\t512\t512\n",
         ),
     )
     .unwrap();
+    let archive = Archive::open(directory).unwrap();
+    let gap = Range {
+        offset: 512,
+        len: 512,
+    };
+    assert_eq!(archive.missing_ranges(), &[gap]);
+    assert_eq!(archive.unreadable_ranges(), &[gap]);
+    drop(archive);
     let output = directory.join("restored.raw");
     assert_eq!(cli("verify-archive", &[directory]).status.code(), Some(3));
     assert_eq!(

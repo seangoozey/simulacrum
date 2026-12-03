@@ -68,6 +68,7 @@ struct Manifest {
     recovered: u64,
     digest: [u8; 32],
     missing: Vec<Range>,
+    unreadable: Vec<Range>,
 }
 
 impl Manifest {
@@ -125,7 +126,8 @@ impl Manifest {
         }
 
         let mut missing = Vec::new();
-        let mut annotations = Vec::new();
+        let mut suspect = Vec::new();
+        let mut unreadable = Vec::new();
         let mut missing_bytes = 0;
         while let Some(line) = line(reader)? {
             let mut fields = line.split('\t');
@@ -155,14 +157,15 @@ impl Manifest {
                     missing_bytes += range.len;
                     missing.push(range);
                 }
-                "suspect" | "unreadable" => annotations.push(range),
+                "suspect" => suspect.push(range),
+                "unreadable" => unreadable.push(range),
                 _ => return Err(invalid("unknown recovery report range kind")),
             }
         }
         if size - recovered != missing_bytes {
             return Err(invalid("missing ranges do not match recovered byte count"));
         }
-        if annotations.into_iter().any(|range| {
+        if unreadable.iter().copied().chain(suspect).any(|range| {
             let index = missing.partition_point(|gap| end(*gap) <= range.offset);
             missing
                 .get(index)
@@ -180,6 +183,7 @@ impl Manifest {
             recovered,
             digest,
             missing,
+            unreadable,
         })
     }
 
@@ -273,6 +277,14 @@ impl Archive {
 
     pub fn recovered(&self) -> u64 {
         self.manifest.recovered
+    }
+
+    pub fn missing_ranges(&self) -> &[Range] {
+        &self.manifest.missing
+    }
+
+    pub fn unreadable_ranges(&self) -> &[Range] {
+        &self.manifest.unreadable
     }
 
     pub fn verify(&self) -> io::Result<()> {
