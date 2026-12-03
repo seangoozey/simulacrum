@@ -51,6 +51,41 @@ status in the table as work moves and add an issue or PR link when there is one.
 | Standalone partition tools | Wishful | Explore inspecting, moving, shrinking, and extending partitions from the app. Evaluate integrating an established partition tool as a backend. Require a layout preview, explicit target confirmation, and post-operation verification. |
 | File recovery from damaged filesystems | Wishful | Explore recovering files from disk images or recovery archives with an established tool integrated into the app. Start with read-only scans and extraction to separate healthy storage. |
 
+## Features from other tools
+
+These candidates apply to one-off repair-bench jobs. The references describe
+existing products. The proposed behavior is for Simulacrum.
+
+| Feature | Status | Proposed behavior and reference |
+| --- | --- | --- |
+| Clone layout editor | Reasonable | Preview original sizes, proportional sizing, and per-partition sizing and placement before writing. For smaller targets, evaluate omission of recreatable Windows system files, including hiberfil.sys, on the destination. [Acronis clone wizard](https://dl.acronis.com/u/pdf/ATI2026_userguidewindows_en-US.pdf#page=188), [Hasleo layout and alignment](https://www.easyuefi.com/disk-clone/resource/adjust-partition-size-during-disk-cloning.html) |
+| Partition-only image, restore, or clone | Reasonable | Let the operator select a volume or partition. For a Windows system migration, show which boot and recovery partitions will also be copied. [Clonezilla](https://clonezilla.org/), [Acronis system and disk cloning](https://www.acronis.com/en/blog/posts/system-clone-vs-disk-clone/) |
+| Allocation-aware copy preflight | Reasonable | Build on the existing allocation-aware idea. Validate filesystem allocation metadata before trusting it, identify the affected partition if validation fails, and offer an exact copy when feasible. [Macrium cloning options](https://kbx.macrium.com/macrium-reflect-x/cloning-options), [Clonezilla](https://clonezilla.org/) |
+| Offline rescue USB | Reasonable | Run the portable CLI and desktop on a bootable recovery environment when Windows will not boot or the source must stay offline. Test access to local archive storage and common storage controllers. [Macrium rescue media](https://kbx.macrium.com/macrium-reflect-x/getting-started-with-macrium-reflect-x), [Rescuezilla](https://rescuezilla.com/features.html) |
+| Repair Windows boot on the clone | Wishful | Diagnose EFI and boot configuration problems and offer a separate, explicitly authorized repair on the selected destination. [Macrium boot repair](https://kbx.macrium.com/macrium-reflect-x/fixing-windows-boot-problems) |
+| Live capture of a running Windows system | Wishful | For healthy sources, evaluate VSS-backed capture of Windows volumes and verify that the resulting image includes the required boot partitions. [Acronis active cloning](https://care.acronis.com/s/article/61665-Acronis-Cyber-Protect-Home-Office-Active-Cloning-in-Windows?language=en_US), [Microsoft VSS](https://learn.microsoft.com/en-us/windows/win32/vss/shadow-copies-and-shadow-copy-sets) |
+| Range-limited and reverse recovery | Wishful | Allow a pass over selected byte ranges or partitions and allow reverse traversal for difficult regions. Retain the existing verification and resume rules. Evaluate mapfile interchange while preserving provenance and distinguishing imported range claims from verified bytes. [GNU ddrescue](https://www.gnu.org/software/ddrescue/manual/ddrescue_manual.html) |
+| Report which files intersect unread ranges | Wishful | On a partial image with readable filesystem metadata, map gaps to affected files where possible and label coverage unknown when metadata is missing. [DMDE manual](https://dmde.com/docs/dmde-3.8.0-manual.pdf#page=22) |
+| Test-boot an archive in a VM | Wishful | Launch a supported Windows image using a disposable write overlay. Record whether Windows starts under the selected virtual firmware. [Macrium viBoot](https://kbx.macrium.com/macrium-reflect-x/macrium-viboot) |
+| Recover selected files before finishing a full acquisition | Pie in the sky | Explore a read-only, demand-driven view that fills requested ranges into a resumable image under a strict read budget. [OpenSuperClone Virtual Disk Mode](https://github.com/ISpillMyDrink/OpenSuperClone/wiki/Basics-of-Operation) |
+
+For the existing archive browser, Rescuezilla demonstrates extraction from
+multiple image formats. For longer-term file recovery, evaluate a separate
+signature-carving fallback when filesystem-based recovery fails. Carved files
+may lose their original names and directory structure.
+[Rescuezilla](https://rescuezilla.com/features.html) ·
+[PhotoRec](https://www.cgsecurity.org/testdisk_doc/photorec.html)
+
+## Simulacrum brainstorm
+
+| Feature | Status | Proposed behavior |
+| --- | --- | --- |
+| Explain the smallest safe destination | Reasonable | Show the minimum size separately for an exact copy and for a supported resized clone. Pinpoint the limiting partition, filesystem constraint, or encryption state before any destination writes. |
+| Clone and restore acceptance report | Reasonable | Record separate results for read-back verification, GPT and filesystem geometry, expected EFI and recovery partitions, and Windows boot. Mark checks that were skipped or unavailable. |
+| Preview resize against a disposable VHDX | Wishful | Run the planned layout changes against a virtual target, then validate or test-boot it before choosing whether to write a physical disk. |
+| Prioritize customer folders during recovery | Pie in the sky | If the partial image contains enough filesystem metadata, prioritize extents for named folders during the next pass. Report recovered, missing, and unknown coverage for those folders. |
+| Compare USB and SATA recovery attempts | Wishful | Record read latency, timeouts, and disconnects by adapter across a job. Show whether a connection change improved access while requiring fresh identity confirmation before resume. |
+
 ## Release validation
 
 | Check | Status | Evidence to capture |
