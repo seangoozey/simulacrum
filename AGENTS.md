@@ -19,18 +19,21 @@ specific disposable target. Development authorization alone is insufficient.
 
 ## UI design
 
-Follow the authoritative Canva design linked from [docs/ui_design.md](docs/ui_design.md)
-and read the repository catalogue before changing a feature. For every feature
-addition or behavior change, assess the impact on desktop and CLI workflows,
-including work that currently sits behind the CLI. Update Canva when the intended
-design changes. Update the repository catalogue in the same change with affected
-screens or controls, states, and implementation status. Record when a new feature
-has no user-facing impact.
+Use the authoritative Canva project linked from [docs/ui_design.md](docs/ui_design.md)
+to manage shared components, screens, controls, and user-visible states. Read the
+repository catalogue before changing a feature and assess both desktop and CLI
+workflows, including work that currently sits behind the CLI.
+
+Implement the Canva design as closely as practical. Adapt it for native Windows
+controls, supported window sizes, accessibility, and recovery safety. When the
+app needs a lasting UI change, update the affected Canva pages and shared
+components as part of the same work. Use the repository catalogue to record
+implementation status, intentional differences, and pending design updates.
 
 Do a UI design pass before treating the feature as complete. Review the whole
 workflow and adjacent screens for clear hierarchy, readable layouts, consistent
 controls, and enough information to make the next decision. Consider setup,
 validation, progress, completion, partial results, failures, and interruption
 where applicable. Put detailed diagnostics behind disclosure or export. Review
-mockups or rendered screens at normal and minimum supported window sizes when
-the change affects layout. Record unverified states or follow-up work.
+the running app at its default and minimum supported window sizes when the change
+affects layout. Record unverified states or follow-up work in the catalogue.
