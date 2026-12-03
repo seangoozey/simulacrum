@@ -78,9 +78,9 @@ cargo run --locked -- recover tests/fixtures/bench-fat12.raw bench-job 300
 
 Run the same command again to resume. Use a job directory on healthy local
 storage. Keep the input unchanged and keep `recovered.raw` with `ranges.log`.
-The prototype hashes the entire source file before opening a job to check its
-identity. This is for file testing. A future physical-disk adapter will need
-an identity check that works without reading the entire failing disk.
+Raw-file recovery hashes the entire source before opening a job. Physical
+recovery uses hardware identity and geometry so it can validate the source
+without reading all sectors.
 
 An incomplete run returns exit code 3 and prints the missing byte ranges.
 The working raw image may contain zeros or unconfirmed bytes in these ranges.

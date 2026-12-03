@@ -86,7 +86,7 @@ impl Desktop {
                 egui::ScrollArea::vertical()
                     .id_salt("workspace")
                     .show(ui, |ui| {
-                        ui.set_max_width(900.0);
+                        ui.set_max_width(ui.available_width().min(900.0));
                         match self.page {
                             Page::Recover => self.recovery_page(ui, native),
                             Page::Archives => self.archives_page(ui, native),
