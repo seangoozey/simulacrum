@@ -17,6 +17,14 @@ This is the maintained UI specification. The [editable Canva mockups, v4](https:
 | Status / progress | Teal success, amber #953E0D partial/warning, red blocked/error. Always include a text label. Progress bars have named phase and count, spinners have opening/scanning labels. Keep processed, recovered and verified bytes separately labeled. |
 | Dense data | Thin table rules, right-aligned numeric columns, explicit units and bounded scroll. Partition/range strips have labeled legends with patterns and a keyboard-accessible table. Disclosure rows show item counts. |
 
+## Capacity display
+
+**Current convention.** Use binary capacity units throughout the UI (KiB, MiB, GiB and TiB as appropriate). This applies to disk selection, recovery maps and summaries, archive screens, and clone and restore review.
+
+**Future consideration.** Show both decimal and binary capacities for physical disks, for example **1 TB · 931.32 GiB**. The decimal value helps operators match the drive in the UI to the capacity printed on its label. The binary value keeps the same disk recognizable elsewhere in the app. Review placement in device rows and source and target details at the minimum window width before adopting dual labels.
+
+Use exact byte capacity and sector geometry for clone and restore eligibility. Two drives with the same displayed capacity can differ in usable bytes.
+
 ## Complete workflows and current desktop preview
 
 | ID · Surface | Status | Subelements and appearance |
