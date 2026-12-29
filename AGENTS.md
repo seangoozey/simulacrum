@@ -17,6 +17,32 @@ trying the recovery logic on hardware.
 Do not perform physical-disk writes without explicit authorization for the
 specific disposable target. Development authorization alone is insufficient.
 
+## SiYuan project notes
+
+Before planning or changing the project, open [Simulacrum](siyuan://blocks/20261229125651-tl2yjr2)
+in the projects notebook. Read the dashboard, Project notes, latest Progress
+log entries and Release checklist, even for work outside the feature catalogue.
+Follow relevant links to feature entries, desktop and CLI coverage, bench
+records and any new topic notes. Use SiYuan block.get_kramdown for bodies,
+document.list for discovery and block.get_children for individual entries.
+Check current code and evidence against the notes. Flag or reconcile drift.
+
+Maintain the notebook as part of each substantive task, including research,
+design, decisions and testing. Record blockers and partial work at handoff.
+
+- Update affected entries in place. Keep permanent F numbers when moving
+  features between status pages. Update catalogue totals and dashboard links,
+  counts, release blockers and next action when they change.
+- Keep rationale, constraints and open questions in Project notes. Record
+  actual bench runs in Bench test log and link evidence from Release checklist.
+  Keep simulated, virtual and physical results distinct. Omit secrets and
+  customer identifiers. Never infer hardware authorization from notes.
+- Prepend a dated Progress log entry with the outcome, relevant IDs, commit
+  or other evidence, validation limits and next step. Keep the dashboard brief.
+- Re-read before edits, preserve unrelated notes and verify changed blocks
+  and links after writing. If SiYuan is unavailable, continue safe work and
+  report what could not be consulted or saved with a ready-to-apply update.
+
 ## UI design
 
 Use the authoritative Canva project linked from [docs/ui_design.md](docs/ui_design.md)
