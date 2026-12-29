@@ -30,15 +30,36 @@ Check current code and evidence against the notes. Flag or reconcile drift.
 Maintain the notebook as part of each substantive task, including research,
 design, decisions and testing. Record blockers and partial work at handoff.
 
-- Update affected entries in place. Keep permanent F numbers when moving
-  features between status pages. Update catalogue totals and dashboard links,
-  counts, release blockers and next action when they change.
-- Keep rationale, constraints and open questions in Project notes. Record
-  actual bench runs in Bench test log and link evidence from Release checklist.
-  Keep simulated, virtual and physical results distinct. Omit secrets and
-  customer identifiers. Never infer hardware authorization from notes.
-- Prepend a dated Progress log entry with the outcome, relevant IDs, commit
-  or other evidence, validation limits and next step. Keep the dashboard brief.
+- Read the native SiYuan databases below as well as the prose. Use database.keys
+  and database.render on the first unfiltered view, paging through all rows.
+  Document Markdown only contains table references. Use database.items_update
+  for changed cells and items_add for new rows. Match by stable feature ID or
+  existing record, preserve unrelated fields and verify saved rows and views.
+  The IDs below are database IDs, distinct from the blocks displaying them.
+
+| Database | ID | Maintenance |
+| --- | --- | --- |
+| Features | 20261229134751-6z4x7ad | Permanent F number, category, status, priority, desktop and CLI scope, dependencies, next action and specification link |
+| Tasks | 20261229134739-urb4o17 | Work item, status, priority, related F numbers and blocker |
+| Release criteria | 20261229134751-zjjnvpn | Requirement, status, evidence link and remaining work |
+| Test results | 20261229134752-tk4onog | Actual run, date, build, environment, outcome, evidence and F numbers |
+| Decisions | 20261229134752-rd2a9v7 | Decision, date when known, rationale and F numbers |
+| Development log | 20261229134753-dx1pyyz | Dated change, commit, F numbers and evidence including limits and follow-up |
+
+Use Features as the current record. Keep specification links stable across
+status changes. The original status pages and checklist are reference material.
+Use Complete, Preview, Planned, Scope, Explore or Research. Backlog includes
+the last four. Keep automated coverage separate from physical readiness.
+Use Ready, Planned, In progress, Blocked or Done for tasks. Set priority Next
+for immediate work and clear it on completion. Record gates as Open, Later
+or Passed with evidence. Update task and gate rows together when applicable.
+Use the dashboard views instead of copying counts into prose.
+
+Keep rationale, constraints and open questions in Project notes and link
+detailed test records from the tables. Distinguish simulated, virtual and
+physical results. Omit secrets and customer identifiers. Never infer hardware
+authorization from notes. Add a Development log row at each substantive handoff.
+
 - Re-read before edits, preserve unrelated notes and verify changed blocks
   and links after writing. If SiYuan is unavailable, continue safe work and
   report what could not be consulted or saved with a ready-to-apply update.
