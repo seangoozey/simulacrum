@@ -52,10 +52,28 @@ queries, and the two tags differed.
 | SKUD0501-US, Realtek 0BDA:9210 | Truncated Samsung model, sixteen zero serial digits | SAMSUNG MZVLQ512HALU-000H1. Model and serial suffix agree with the supplied CrystalDiskInfo capture. |
 | JMicron 152D:0562 | Generic Tech product, serial differs from controller | BC901 NVMe SK hynix 512GB |
 
-These were stationary probes. Reconnect and cross-enclosure stability,
-active removal, wrong-device rejection on physical media and native SATA
-remain untested. Before using controller evidence for job selection, bind
-it to the actual opened source, check geometry and namespace, reject
+## Cross-enclosure swap, 30 December 2026
+
+On build `ba3cdcd` the operator exchanged the two NVMe drives between
+the same enclosures. Two elevated Identify requests per drive after the
+swap reproduced the same tag recorded twice for that drive on 29 December.
+Neither drive matched the previous occupant of its new enclosure.
+
+| Drive | Before | After | Controller tag |
+| --- | --- | --- | --- |
+| Samsung MZVLQ512HALU-000H1 | Disk 3, Realtek | Disk 3, JMicron | Unchanged |
+| SK hynix BC901 | Disk 4, JMicron | Disk 4, Realtek | Unchanged |
+
+The Realtek descriptor again lacked a usable serial. The JMicron descriptor
+again differed from the controller serial. Its fingerprint had the same
+eight-character prefix as before despite the change of drive. The full old
+fingerprint was unavailable for comparison. Do not rely on either descriptor
+for resume or target selection in this setup.
+
+This was a metadata-only reconnect test. Neither drive changed disk number.
+Active removal, renumbering, wrong-device rejection during a physical job
+and native SATA remain untested. Before using controller evidence for job
+selection, bind it to the actual opened source, check geometry and namespace, reject
 duplicates, and preserve existing job identities. Never silently downgrade
 from controller evidence to a bridge serial.
 
