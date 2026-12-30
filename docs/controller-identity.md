@@ -116,8 +116,26 @@ Both swapped drives returned single-namespace evidence matching Windows
 geometry. Each rejected the other drive's recovery key before opening any
 job. Each accepted its own key and then stopped at the offline or read-only
 requirement as expected. The drives remained online and writable. No
-imaging started. Active removal, full key stability across bridge changes,
-renumbering, end-to-end physical resume and native SATA remain untested.
+imaging started during preflight.
+
+## Physical timed resume, 30 December 2026
+
+Build `da7a9e3`, Samsung through JMicron 152D:0562, 512-byte sectors,
+separate NTFS job storage. The first PowerShell harness stopped on a
+progress message before publication. Only a staging directory was present.
+The corrected harness collected stdout and stderr separately and reused
+the original unpublished job path after matching the saved source key.
+
+With only the Samsung offline in Windows, two separate two-second
+`recover-disk` processes stopped at the time limit with exit code 3.
+The first committed 7,340,032 bytes. The next began reading at offset
+7,340,032 and reached 14,680,064 bytes. After the Samsung returned online,
+`job-status` verified those blocks and reported one remaining gap of
+512,095,510,528 bytes. The other USB drive stayed mounted throughout.
+
+This was a partial recovery. The test did not exercise active removal,
+full key stability across bridge changes, renumbering, complete source
+comparison, failing media or native SATA.
 
 Protocol references include [Windows NVMe queries](https://learn.microsoft.com/en-us/windows/win32/fileio/working-with-nvme-devices),
 [Windows SCSI passthrough](https://learn.microsoft.com/en-us/samples/microsoft/windows-driver-samples/scsi-pass-through-interface-tool),
