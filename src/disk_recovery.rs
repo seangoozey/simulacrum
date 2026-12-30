@@ -1,20 +1,35 @@
 use crate::{file_recovery, progress::ConsoleProgress, recovery_duration, recovery_exit};
 use simulacrum::{
     archive::Archive,
-    operations::{RecoveryOptions, recover_windows_disk},
+    operations::{RecoveryOptions, SourceIdentity, recover_windows_disk},
     recovery::{Limits, MonitoredSource, Stop, TargetJob},
     transfer::{Geometry, MonitoredTarget, copy_direct},
     windows_disks::{RecoveryLocation, WindowsDiskSource, WindowsDiskTarget, inventory},
 };
 use std::{ffi::OsString, io, path::Path, process::ExitCode, time::Duration};
 
-pub fn print_inventory(show_id: bool) -> io::Result<bool> {
-    let inventory = inventory()?;
+pub fn print_inventory(show_id: bool, usb: bool) -> io::Result<bool> {
+    let inventory = if usb {
+        simulacrum::windows_disks::usb_nvme_inventory()?
+    } else {
+        inventory()?
+    };
     for disk in inventory.disks {
         let model = disk.model.as_deref().unwrap_or("unknown model");
         let identity = match disk.fingerprint {
-            Some(id) if show_id => id.iter().map(|byte| format!("{byte:02x}")).collect(),
+            Some(id) if show_id => {
+                let prefix = if disk.needs_usb_nvme { "usb-nvme:" } else { "" };
+                format!(
+                    "{prefix}{}",
+                    id.iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                )
+            }
             Some(_) => String::from("reported"),
+            None if disk.needs_usb_nvme && !usb => {
+                String::from("USB check required (disks --usb-nvme for NVMe only)")
+            }
             None => String::from("unavailable"),
         };
         println!(
@@ -205,8 +220,15 @@ pub fn command(command: &str, args: &[OsString]) -> ExitCode {
         eprintln!("Specify a valid Windows disk number.");
         return ExitCode::from(2);
     };
-    let Some(identifier) = identifier.to_str().and_then(fingerprint) else {
-        eprintln!("Specify the 64-digit fingerprint from disks --identity.");
+    let Some(identifier) =
+        identifier
+            .to_str()
+            .and_then(|text| match text.strip_prefix("usb-nvme:") {
+                Some(hex) => fingerprint(hex).map(SourceIdentity::UsbNvme),
+                None => fingerprint(text).map(SourceIdentity::Descriptor),
+            })
+    else {
+        eprintln!("Use the original source fingerprint from disks --identity or disks --usb-nvme.");
         return ExitCode::from(2);
     };
     let Some(duration) = recovery_duration(rest) else {
@@ -227,7 +249,7 @@ pub fn command(command: &str, args: &[OsString]) -> ExitCode {
 
 fn run(
     number: u32,
-    identity: [u8; 32],
+    identity: SourceIdentity,
     directory: &Path,
     max_elapsed: Duration,
     retry: bool,

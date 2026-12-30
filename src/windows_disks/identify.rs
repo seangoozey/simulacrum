@@ -39,6 +39,17 @@ fn allowed(method: Method, parent: &str) -> bool {
     )
 }
 
+fn bridge(path: &Path) -> io::Result<Option<Method>> {
+    let id = usb_parent(path)?;
+    Ok([Method::Realtek, Method::Jmicron]
+        .into_iter()
+        .find(|&m| allowed(m, &id)))
+}
+
+pub(super) fn needs_check(path: &Path) -> io::Result<bool> {
+    Ok(bridge(path)?.is_some())
+}
+
 fn usb_parent(path: &Path) -> io::Result<String> {
     let path: Vec<_> = path.as_os_str().encode_wide().chain([0]).collect();
     let mut buf = [0u16; 512];
@@ -125,8 +136,10 @@ fn native(device: &File) -> io::Result<Vec<u8>> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Step {
     Realtek,
+    RealtekNamespace,
     Ata,
     Submit,
+    SubmitNamespace,
     Data,
     Completion,
 }
@@ -137,11 +150,15 @@ fn packet(step: Step) -> Vec<u8> {
             &[0xe4, 0, 0x10, 6, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
             4096,
         ),
+        Step::RealtekNamespace => (
+            &[0xe4, 0, 0x10, 6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            4096,
+        ),
         Step::Ata => (
             &[0x85, 8, 0x0e, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0xec, 0],
             512,
         ),
-        Step::Submit => (&[0xa1, 0x80, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0], 512),
+        Step::Submit | Step::SubmitNamespace => (&[0xa1, 0x80, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0], 512),
         Step::Data => (&[0xa1, 0x82, 0, 0, 0x10, 0, 0, 0, 0, 0, 0, 0], 4096),
         Step::Completion => (&[0xa1, 0x8f, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0], 512),
     };
@@ -151,7 +168,8 @@ fn packet(step: Step) -> Vec<u8> {
     b[..2].copy_from_slice(&(h as u16).to_le_bytes());
     b[offset_of!(SCSI_PASS_THROUGH, CdbLength)] = cmd.len() as u8;
     b[offset_of!(SCSI_PASS_THROUGH, SenseInfoLength)] = 32;
-    b[offset_of!(SCSI_PASS_THROUGH, DataIn)] = if step == Step::Submit {
+    let submit = matches!(step, Step::Submit | Step::SubmitNamespace);
+    b[offset_of!(SCSI_PASS_THROUGH, DataIn)] = if submit {
         SCSI_IOCTL_DATA_OUT
     } else {
         SCSI_IOCTL_DATA_IN
@@ -170,11 +188,15 @@ fn packet(step: Step) -> Vec<u8> {
     b[pos..pos + size_of::<usize>()].copy_from_slice(&offset.to_le_bytes());
     let pos = offset_of!(SCSI_PASS_THROUGH, Cdb);
     b[pos..pos + cmd.len()].copy_from_slice(cmd);
-    if step == Step::Submit {
-        // JMicron command envelope for Identify Controller, not a disk payload.
+    if submit {
+        // The only outbound payload is an Identify command envelope.
         b[offset..offset + 4].copy_from_slice(b"NVME");
         b[offset + 8] = 6;
-        b[offset + 48] = 1;
+        if step == Step::Submit {
+            b[offset + 48] = 1;
+        } else {
+            b[offset + 12] = 1; // NSID 1, CNS 0
+        }
     }
     b
 }
@@ -187,7 +209,7 @@ fn exchange(device: &File, step: Step) -> io::Result<Vec<u8>> {
     if n < size_of::<SCSI_PASS_THROUGH>() || out[offset_of!(SCSI_PASS_THROUGH, ScsiStatus)] != 0 {
         return Err(invalid("bridge rejected Identify"));
     }
-    if step == Step::Submit {
+    if matches!(step, Step::Submit | Step::SubmitNamespace) {
         return Ok(Vec::new());
     }
     if n != input.len()
@@ -243,7 +265,43 @@ fn comparison(descriptor: Option<[u8; 32]>, serial: &str) -> &'static str {
     }
 }
 
+fn nvme_page(file: &File, method: Method, namespace: bool) -> io::Result<Vec<u8>> {
+    match method {
+        Method::Realtek => exchange(
+            file,
+            if namespace {
+                Step::RealtekNamespace
+            } else {
+                Step::Realtek
+            },
+        ),
+        Method::Jmicron => {
+            exchange(
+                file,
+                if namespace {
+                    Step::SubmitNamespace
+                } else {
+                    Step::Submit
+                },
+            )?;
+            let payload = exchange(file, Step::Data)?;
+            let reply = exchange(file, Step::Completion)?;
+            if &reply[..4] != b"NVME" || u32_at(&reply, 20)? >> 17 != 0 {
+                return Err(invalid("invalid NVMe completion"));
+            }
+            Ok(payload)
+        }
+        _ => Err(invalid("unsupported USB NVMe protocol")),
+    }
+}
+
+// A timed-out driver may still own an unfinished multi-command transaction.
+static PROBE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn run(number: u32, method: Method) -> io::Result<String> {
+    let _guard = PROBE
+        .try_lock()
+        .map_err(|_| invalid("another identification is pending"))?;
     let mut found = None;
     let paths = interface_paths()?;
     if paths.len() > 128 {
@@ -274,7 +332,7 @@ fn run(number: u32, method: Method) -> io::Result<String> {
             || current.bytes != d.bytes
             || current.sector_bytes != d.sector_bytes
             || current.model != d.model
-            || current.fingerprint != d.fingerprint
+            || (!d.needs_usb_nvme && current.fingerprint != d.fingerprint)
             || current.serial_digest != d.serial_digest
             || current.bus_type != d.bus_type
             || (pass && !allowed(method, &usb_parent(&path)?))
@@ -286,17 +344,8 @@ fn run(number: u32, method: Method) -> io::Result<String> {
     check()?;
     let raw = match method {
         Method::Native => native(&file)?,
-        Method::Realtek => exchange(&file, Step::Realtek)?,
         Method::Sat => exchange(&file, Step::Ata)?,
-        Method::Jmicron => {
-            exchange(&file, Step::Submit)?;
-            let payload = exchange(&file, Step::Data)?;
-            let reply = exchange(&file, Step::Completion)?;
-            if &reply[..4] != b"NVME" || u32_at(&reply, 20)? >> 17 != 0 {
-                return Err(invalid("invalid NVMe completion"));
-            }
-            payload
-        }
+        Method::Realtek | Method::Jmicron => nvme_page(&file, method, false)?,
     };
     check()?;
     let (model, serial) = fields(raw, method == Method::Sat)?;
@@ -327,6 +376,10 @@ pub fn identify_disk(number: u32, method: &str) -> io::Result<String> {
     )?
     .call(())?
 }
+
+mod binding;
+pub(super) use binding::open_usb_nvme;
+pub use binding::usb_nvme_inventory;
 
 #[cfg(test)]
 mod tests {
@@ -381,7 +434,7 @@ mod tests {
         assert_eq!(fields(b, true).unwrap(), ("Bench".into(), "ABC123".into()));
     }
     #[test]
-    fn only_outbound_packet_is_identify_controller() {
+    fn controller_request_contains_only_identify_fields() {
         let h = size_of::<SCSI_PASS_THROUGH>() + 32;
         for step in [Step::Realtek, Step::Ata, Step::Data, Step::Completion] {
             let p = packet(step);

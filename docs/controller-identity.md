@@ -2,7 +2,7 @@
 
 Use this command to investigate a missing or suspicious disk identity. It
 does not open a recovery job, read user sectors or issue media writes.
-Normal inventory and the desktop do not send these additional commands.
+Ordinary desktop and CLI refreshes do not send these additional commands.
 
 1. Identify the physical device and its current disk number with `simulacrum disks`.
    Recheck after every reconnect. Close other storage diagnostic utilities.
@@ -25,7 +25,45 @@ three seconds and bounds the caller's wait to twelve seconds. A timeout
 does not prove a wedged driver has finished. Stop and check the hardware
 before retrying. Errors produce a nonzero exit status.
 
-## Interpreting a result
+## USB NVMe recovery preview
+
+Only use this mode if **all** attached 0BDA:9210 and 152D:0562 bridges
+contain NVMe media. The product IDs alone cannot distinguish SATA. Ordinary
+refreshes issue no passthrough requests and withhold descriptor fingerprints
+for both bridge types, including for restore and clone. Other USB adapters
+still use provisional descriptor evidence. Stop if it is unreliable.
+
+In an elevated desktop, select **Check USB NVMe** in Devices or Windows disk
+recovery. Confirm the connected hardware, then select the verified model.
+Refresh or a device change clears the selection. Recheck after reconnecting.
+The equivalent elevated CLI workflow is:
+
+```powershell
+simulacrum disks --usb-nvme
+simulacrum recover-disk <current-number> usb-nvme:<64-hex-digits> <job-folder> 300
+```
+
+Retain the complete prefixed fingerprint locally. Use the original key,
+current disk number and same job directory on resume. Only use
+`recover-disk-retry` to explicitly revisit interrupted ranges. Never use
+the shorter diagnostic tag. The source must be offline or write protected
+and job storage must be independent. This preview cannot authorize targets.
+
+The explicit scan and source opening check all supported bridges. Both use
+a 20-second caller deadline. The program requires one namespace (NSID 1),
+compares namespace size and LBA format with Windows geometry, and derives
+the journal key from the controller model, serial, namespace ID, NGUID,
+EUI-64, capacity and sector size. Zero namespace identifiers contribute no
+additional uniqueness. Matching keys on multiple devices block selection.
+An incomplete check aborts the scan. A read-only duplicate of the file
+object used for Identify stays open for recovery. A separate reopen by
+number could select the wrong drive after a hot swap.
+
+An older descriptor-bound job cannot be silently resumed with this new key.
+Preserve the job. Inspection and export remain available without the disk.
+No archive format or journal reader changed.
+
+## Interpreting an identify-disk result
 
 Success means the controller returned parsable evidence. The command
 compares the full trimmed serial with the Windows descriptor and prints
@@ -38,7 +76,7 @@ An unavailable or different descriptor requires investigation. A tag can
 be shared across namespaces on one controller. It cannot prove medium
 identity or authorize a resume, restore or clone. The existing 64-digit
 descriptor fingerprints and journal readers have not changed. The diagnostic
-does not automatically block other commands. Stop manually on disagreement.
+does not automatically enable recovery. Use the separate recovery check above.
 
 ## USB bench, 29 December 2026
 
@@ -71,11 +109,15 @@ fingerprint was unavailable for comparison. Do not rely on either descriptor
 for resume or target selection in this setup.
 
 This was a metadata-only reconnect test. Neither drive changed disk number.
-Active removal, renumbering, wrong-device rejection during a physical job
-and native SATA remain untested. Before using controller evidence for job
-selection, bind it to the actual opened source, check geometry and namespace, reject
-duplicates, and preserve existing job identities. Never silently downgrade
-from controller evidence to a bridge serial.
+
+## Source preflight, 30 December 2026
+
+Both swapped drives returned single-namespace evidence matching Windows
+geometry. Each rejected the other drive's recovery key before opening any
+job. Each accepted its own key and then stopped at the offline or read-only
+requirement as expected. The drives remained online and writable. No
+imaging started. Active removal, full key stability across bridge changes,
+renumbering, end-to-end physical resume and native SATA remain untested.
 
 Protocol references include [Windows NVMe queries](https://learn.microsoft.com/en-us/windows/win32/fileio/working-with-nvme-devices),
 [Windows SCSI passthrough](https://learn.microsoft.com/en-us/samples/microsoft/windows-driver-samples/scsi-pass-through-interface-tool),

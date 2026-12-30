@@ -135,9 +135,11 @@ advisory, and duplicate or missing identifying metadata is flagged. An
 incomplete metadata scan returns exit code 3 and prints the devices it could
 query.
 
-For missing or suspect USB serials, see the opt-in
-[controller identity diagnostic](controller-identity.md). Its comparison tag
-cannot be used as the fingerprint in a recovery, clone or restore command.
+For Realtek 0BDA:9210 and JMicron 152D:0562, ordinary inventory withholds
+bridge fingerprints. When **all** such enclosures contain NVMe media, use
+[Check USB NVMe](controller-identity.md#usb-nvme-recovery-preview) or elevated
+`disks --usb-nvme`. Its `usb-nvme:` fingerprint is for source recovery only.
+The shorter `identify-disk` comparison tag cannot authorize any operation.
 
 The watcher uses Windows Plug and Play notifications for arrival and removal.
 Windows CI attaches and detaches a read-only VHDX to exercise these
@@ -150,7 +152,7 @@ uncommitted range in the journal for operator review on the next run.
 ## Experimental Windows source recovery
 
 Use an elevated terminal and confirm the source is offline or read-only in
-Windows. List disk metadata with `disks --identity`, identify the correct disk,
+Windows. List disk metadata with `disks --identity` (or the USB check above), identify the correct disk,
 and copy its full fingerprint. Select a new job directory on separate healthy
 local storage. For example:
 
@@ -158,7 +160,7 @@ local storage. For example:
 cargo run --locked -- recover-disk <disk-number> <fingerprint> D:\bench-job 300
 ```
 
-The adapter rechecks the fingerprint on the read-only handle and uses aligned
+The adapter rechecks identity on the opened file object and uses aligned
 unbuffered reads. The journal and raw output must reside on one extent on a
 different directly attached disk. The command rejects incomplete source
 identity checks, duplicate fingerprints among connected disks, unverifiable

@@ -8,7 +8,7 @@ use std::{env, io, path::Path, process::ExitCode, time::Duration};
 use simulacrum::archive::Archive;
 use virtdisk::{Image, ImageFormat, compare_images, convert_image};
 
-const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum job-status <job-directory>\n  simulacrum export-job <job-directory> <new-archive-directory> [--salvage]\n  simulacrum verify-archive <archive-directory>\n  simulacrum restore-archive <archive-directory> <new.raw> [--allow-partial]\n  simulacrum disks [--identity] (Windows)\n  simulacrum identify-disk <number> <native|realtek|jmicron|sat> (Windows)\n  simulacrum watch-disks <seconds> (Windows)\n  simulacrum recover-disk <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum recover-disk-retry <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum restore-disk <archive-directory> <disk-number> <fingerprint> --overwrite-target (Windows)\n  simulacrum clone-disk <source-number> <source-fingerprint> <target-number> <target-fingerprint> --overwrite-target (Windows)\n  simulacrum clone-recover <source-number> <source-fingerprint> <target-number> <target-fingerprint> <journal-directory> --overwrite-target [seconds] (Windows)\n  simulacrum clone-recover-retry uses the same arguments";
+const USAGE: &str = "Usage:\n  simulacrum image <source.raw> <new.vhdx>\n  simulacrum restore <source.vhdx> <new.raw>\n  simulacrum verify <source.raw> <image.vhdx>\n  simulacrum recover <source.raw> <job-directory> [seconds]\n  simulacrum recover-retry <source.raw> <job-directory> [seconds]\n  simulacrum job-status <job-directory>\n  simulacrum export-job <job-directory> <new-archive-directory> [--salvage]\n  simulacrum verify-archive <archive-directory>\n  simulacrum restore-archive <archive-directory> <new.raw> [--allow-partial]\n  simulacrum disks [--identity | --usb-nvme] (Windows)\n  simulacrum identify-disk <number> <native|realtek|jmicron|sat> (Windows)\n  simulacrum watch-disks <seconds> (Windows)\n  simulacrum recover-disk <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum recover-disk-retry <disk-number> <fingerprint> <job-directory> [seconds] (Windows)\n  simulacrum restore-disk <archive-directory> <disk-number> <fingerprint> --overwrite-target (Windows)\n  simulacrum clone-disk <source-number> <source-fingerprint> <target-number> <target-fingerprint> --overwrite-target (Windows)\n  simulacrum clone-recover <source-number> <source-fingerprint> <target-number> <target-fingerprint> <journal-directory> --overwrite-target [seconds] (Windows)\n  simulacrum clone-recover-retry uses the same arguments";
 
 fn run(command: &str, source: &Path, destination: &Path) -> io::Result<()> {
     match command {
@@ -141,6 +141,9 @@ fn main() -> ExitCode {
         && let Some(command) = command.to_str()
     {
         match (command, rest) {
+            ("disks", [option]) if option == "--usb-nvme" => {
+                return recovery_exit(command, disk_recovery::print_inventory(true, true));
+            }
             ("identify-disk", [number, method]) => {
                 let (Some(number), Some(method)) = (
                     number.to_str().and_then(|s| s.parse::<u32>().ok()),
@@ -157,9 +160,11 @@ fn main() -> ExitCode {
                     }),
                 );
             }
-            ("disks", []) => return recovery_exit(command, disk_recovery::print_inventory(false)),
+            ("disks", []) => {
+                return recovery_exit(command, disk_recovery::print_inventory(false, false));
+            }
             ("disks", [option]) if option == "--identity" => {
-                return recovery_exit(command, disk_recovery::print_inventory(true));
+                return recovery_exit(command, disk_recovery::print_inventory(true, false));
             }
             ("recover-disk" | "recover-disk-retry", _) => {
                 return disk_recovery::command(command, rest);

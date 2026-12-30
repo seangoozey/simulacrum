@@ -33,6 +33,25 @@ pub struct WindowsDiskSource {
 }
 
 impl WindowsDiskSource {
+    pub fn open_usb_nvme(number: u32, fingerprint: [u8; 32]) -> io::Result<Self> {
+        super::identify::open_usb_nvme(number, fingerprint)
+    }
+
+    pub(super) fn from_verified_usb(
+        device: File,
+        removal: DiskRemoval,
+        info: Disk,
+    ) -> io::Result<Self> {
+        let source = Self {
+            device,
+            removal,
+            info,
+            buffer: Vec::new(),
+        };
+        source.check_offline_or_read_only()?;
+        Ok(source)
+    }
+
     /// Open a currently present disk with the fingerprint selected by the
     /// operator. The fingerprint is descriptor evidence, not proof of global
     /// uniqueness. Refuse an incomplete inventory or ambiguous selection.

@@ -1,7 +1,7 @@
 //! Read-only inventory using Configuration Manager and storage metadata.
 
 mod identify;
-pub use identify::identify_disk;
+pub use identify::{identify_disk, usb_nvme_inventory};
 mod location;
 mod notifications;
 mod source;
@@ -43,7 +43,7 @@ use windows_sys::Win32::{
     },
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Disk {
     pub number: u32,
     pub bytes: u64,
@@ -51,6 +51,8 @@ pub struct Disk {
     pub bus_type: u32,
     pub model: Option<String>,
     pub fingerprint: Option<[u8; 32]>,
+    /// On these bridges descriptor evidence is never usable by itself.
+    pub needs_usb_nvme: bool,
     // Used only to compare descriptor and controller evidence. Never a job key.
     serial_digest: Option<[u8; 32]>,
 }
@@ -176,7 +178,12 @@ fn probe_path(path: &Path) -> io::Result<Disk> {
         .access_mode(0)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .open(path)?;
-    probe(&device)
+    let mut disk = probe(&device)?;
+    if disk.bus_type == 7 && identify::needs_check(path)? {
+        disk.needs_usb_nvme = true;
+        disk.fingerprint = None;
+    }
+    Ok(disk)
 }
 
 pub(crate) fn control(
@@ -314,6 +321,7 @@ fn parse_descriptor(
         model: model.map(|value| String::from_utf8_lossy(value).into_owned()),
         serial_digest: serial.map(|s| Sha256::digest(s).into()),
         fingerprint,
+        needs_usb_nvme: false,
     })
 }
 

@@ -2,9 +2,9 @@ use super::{History, coverage::Coverage};
 use eframe::egui;
 use simulacrum::{
     archive::Archive,
-    operations::{RecoveryOptions, recover_raw_file, recover_windows_disk},
+    operations::{RecoveryOptions, SourceIdentity, recover_raw_file, recover_windows_disk},
     recovery::{FileJob, Progress, Range, Report},
-    windows_disks::{DiskEvents, Inventory, inventory},
+    windows_disks::{DiskEvents, Inventory, inventory, usb_nvme_inventory},
 };
 use std::{
     io::{self, BufWriter, Write},
@@ -24,7 +24,7 @@ pub(super) enum RecoverySource {
     RawFile(PathBuf),
     Disk {
         number: u32,
-        fingerprint: [u8; 32],
+        fingerprint: SourceIdentity,
         label: String,
     },
 }
@@ -363,12 +363,19 @@ impl Drop for DeviceWatch {
     }
 }
 
-pub(super) fn scan(context: egui::Context) -> io::Result<mpsc::Receiver<io::Result<Inventory>>> {
+pub(super) fn scan(
+    context: egui::Context,
+    usb: bool,
+) -> io::Result<mpsc::Receiver<io::Result<Inventory>>> {
     let (send, receive) = mpsc::channel();
     thread::Builder::new()
         .name("desktop-device-inventory".into())
         .spawn(move || {
-            let _ = send.send(inventory());
+            let _ = send.send(if usb {
+                usb_nvme_inventory()
+            } else {
+                inventory()
+            });
             context.request_repaint();
         })?;
     Ok(receive)

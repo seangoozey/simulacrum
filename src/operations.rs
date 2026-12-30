@@ -107,16 +107,36 @@ pub fn recover_raw_file(
 }
 
 #[cfg(windows)]
+#[derive(Clone, Copy)]
+pub enum SourceIdentity {
+    Descriptor([u8; 32]),
+    UsbNvme([u8; 32]),
+}
+
+#[cfg(windows)]
+impl From<[u8; 32]> for SourceIdentity {
+    fn from(value: [u8; 32]) -> Self {
+        Self::Descriptor(value)
+    }
+}
+
+#[cfg(windows)]
 pub fn recover_windows_disk(
     number: u32,
-    fingerprint: [u8; 32],
+    identity: impl Into<SourceIdentity>,
     directory: &Path,
     options: RecoveryOptions,
     mut observe: impl FnMut(Progress) -> ControlFlow<()>,
 ) -> io::Result<Report> {
     use crate::windows_disks::{RecoveryLocation, WindowsDiskSource};
     let started = Instant::now();
-    let source = WindowsDiskSource::open(number, fingerprint, Duration::from_secs(10))?;
+    let (source, fingerprint) = match identity.into() {
+        SourceIdentity::Descriptor(id) => (
+            WindowsDiskSource::open(number, id, Duration::from_secs(10))?,
+            id,
+        ),
+        SourceIdentity::UsbNvme(id) => (WindowsDiskSource::open_usb_nvme(number, id)?, id),
+    };
     let location = RecoveryLocation::check(directory, source.disk().number)?;
     let sector_bytes = u64::from(source.disk().sector_bytes);
     let mut verify = preparation(

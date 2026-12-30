@@ -387,13 +387,16 @@ impl Desktop {
         card(ui, |ui| {
             self.disk_picker(ui);
             if let Some((_, fingerprint)) = self.selection {
-                let identity: String = fingerprint
+                let mut identity: String = fingerprint
                     .iter()
                     .map(|byte| format!("{byte:02x}"))
                     .collect();
                 ui.add_space(9.0);
                 ui.label(RichText::new("Selected identity").strong());
                 if let Some(disk) = self.selected_disk() {
+                    if disk.needs_usb_nvme {
+                        identity.insert_str(0, "usb-nvme:");
+                    }
                     muted(ui, &format!("{}-byte logical sectors", disk.sector_bytes));
                 }
                 ui.horizontal_wrapped(|ui| {
@@ -421,7 +424,7 @@ impl Desktop {
     }
 
     fn disk_picker(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
                     self.active.is_none() && self.scan.is_none(),
@@ -431,10 +434,19 @@ impl Desktop {
             {
                 self.refresh(ui.ctx());
             }
+            let can_check = self.active.is_none() && self.scan.is_none() && self.scan_errors.is_empty();
+            if self.inventory.iter().any(|d| d.needs_usb_nvme)
+                && ui.add_enabled(can_check, outlined("Check USB NVMe"))
+                    .on_hover_text("Check controller and namespace on supported bridges. Requires administrator access.")
+                    .clicked()
+                && confirm_usb_check()
+            {
+                self.scan_devices(ui.ctx(), true);
+            }
             if self.scan.is_some() {
                 ui.spinner();
                 muted(ui, "Reading device metadata…");
-            } else {
+            } else if self.scan_errors.is_empty() {
                 muted(ui, &format!("{} attached", self.inventory.len()));
             }
         });
@@ -458,20 +470,28 @@ impl Desktop {
             ui.collapsing("Automatic refresh details", |ui| muted(ui, error));
         }
         if !self.scan_errors.is_empty() {
-            banner(
-                ui,
-                "Device scan incomplete",
-                "Refresh before selecting a disk. Windows could not identify every device.",
-                PALE_AMBER,
-                WARNING,
-            );
+            let (title, action) = match self.scan_failure {
+                Some(std::io::ErrorKind::PermissionDenied) => (
+                    "Administrator access required",
+                    "Restart Simulacrum as administrator to check USB NVMe drives. Refresh disks to return to the standard list.",
+                ),
+                Some(std::io::ErrorKind::TimedOut) => (
+                    "Device check timed out",
+                    "Check the connection before refreshing. A device may still be processing a request.",
+                ),
+                _ => (
+                    "Device scan incomplete",
+                    "Refresh before selecting a disk. Windows could not identify every device.",
+                ),
+            };
+            banner(ui, title, action, PALE_AMBER, WARNING);
             ui.collapsing("Device scan details", |ui| {
                 for error in &self.scan_errors {
                     muted(ui, error);
                 }
             });
         }
-        if self.inventory.is_empty() && self.scan.is_none() {
+        if self.inventory.is_empty() && self.scan.is_none() && self.scan_errors.is_empty() {
             muted(ui, "Refresh to list attached disks.");
         }
         egui::ScrollArea::vertical()
@@ -513,12 +533,16 @@ impl Desktop {
                                 .fingerprint
                                 .map(|fingerprint| (disk.number, fingerprint));
                             let selected = candidate.is_some() && candidate == self.selection;
-                            let (status, color) = if candidate.is_none() {
+                            let (status, color) = if candidate.is_none() && disk.needs_usb_nvme {
+                                ("Check required", WARNING)
+                            } else if candidate.is_none() {
                                 ("Missing or ambiguous", WARNING)
                             } else if !usable {
                                 ("Selection unavailable", MUTED)
                             } else if selected {
                                 ("Selected", ACCENT)
+                            } else if disk.needs_usb_nvme {
+                                ("NVMe verified", ACCENT)
                             } else {
                                 ("Identity available", MUTED)
                             };
@@ -550,6 +574,18 @@ impl Desktop {
                     });
             });
     }
+}
+
+fn confirm_usb_check() -> bool {
+    rfd::MessageDialog::new()
+        .set_title("Check USB NVMe sources")
+        .set_description(concat!(
+            "Continue only if all connected Realtek 0BDA:9210 and JMicron 152D:0562 enclosures ",
+            "contain NVMe drives. Simulacrum will check each one now and again when recovery starts. ",
+            "Administrator access is required. No sectors will be written."
+        ))
+        .set_buttons(rfd::MessageButtons::YesNo)
+        .show() == rfd::MessageDialogResult::Yes
 }
 
 fn heading(ui: &mut Ui, title: &str, detail: &str) {

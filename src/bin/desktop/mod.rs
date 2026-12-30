@@ -8,7 +8,7 @@ use eframe::egui;
 use history::{History, VISIBLE_JOBS};
 use preferences::Preferences;
 use simulacrum::{
-    operations::RecoveryOptions,
+    operations::{RecoveryOptions, SourceIdentity},
     recovery::Progress,
     windows_disks::{Disk, Inventory},
 };
@@ -130,6 +130,7 @@ struct Desktop {
     history_error: Option<String>,
     inventory: Vec<Disk>,
     scan_errors: Vec<String>,
+    scan_failure: Option<io::ErrorKind>,
     watch_error: Option<String>,
     selection: Option<(u32, [u8; 32])>,
     scan: Option<mpsc::Receiver<std::io::Result<Inventory>>>,
@@ -177,6 +178,7 @@ impl Desktop {
             history_error: None,
             inventory: Vec::new(),
             scan_errors: Vec::new(),
+            scan_failure: None,
             watch_error: None,
             selection: None,
             scan: None,
@@ -210,6 +212,10 @@ impl Desktop {
     }
 
     fn refresh(&mut self, context: &egui::Context) {
+        self.scan_devices(context, false);
+    }
+
+    fn scan_devices(&mut self, context: &egui::Context, usb: bool) {
         if self.active.is_some() || self.scan.is_some() {
             self.refresh_needed = true;
             return;
@@ -217,7 +223,8 @@ impl Desktop {
         self.refresh_needed = false;
         self.selection = None;
         self.scan_errors.clear();
-        match tasks::scan(context.clone()) {
+        self.scan_failure = None;
+        match tasks::scan(context.clone(), usb) {
             Ok(scan) => self.scan = Some(scan),
             Err(error) => self.scan_errors.push(error.to_string()),
         }
@@ -329,6 +336,7 @@ impl Desktop {
                 Ok(Err(error)) => {
                     self.scan = None;
                     self.inventory.clear();
+                    self.scan_failure = Some(error.kind());
                     self.scan_errors.push(error.to_string());
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
@@ -408,7 +416,11 @@ impl Desktop {
                     .find(|disk| disk.number == number && disk.fingerprint == Some(fingerprint))?;
                 RecoverySource::Disk {
                     number,
-                    fingerprint,
+                    fingerprint: if disk.needs_usb_nvme {
+                        SourceIdentity::UsbNvme(fingerprint)
+                    } else {
+                        SourceIdentity::Descriptor(fingerprint)
+                    },
                     label: view::disk_label(disk),
                 }
             }

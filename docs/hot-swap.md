@@ -20,8 +20,10 @@ physical hot-swap readiness.
    `simulacrum disks --identity` with the physical label and Devices details.
    Stop on missing, duplicate or inconsistent identities. If the bridge
    presents the same identity for both drives, reject that setup for resume.
-   For supported bridges compare the [controller evidence](controller-identity.md)
-   before and after a change. Stop on a missing or conflicting descriptor.
+   For supported NVMe bridges use [the explicit controller and namespace
+   check](controller-identity.md#usb-nvme-recovery-preview) instead of the
+   Windows descriptor. Record the full prefixed key locally and require a
+   match after reconnecting. A diagnostic tag alone is insufficient.
    The physical reconnect gate remains open even if two stationary probes agree.
 
 ## Exercise removal
