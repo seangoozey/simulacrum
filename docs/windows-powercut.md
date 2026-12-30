@@ -48,3 +48,32 @@ The automated Windows test kills and reopens a process at all seven boundaries. 
 test does not simulate loss of the guest kernel or storage caches. Record the
 guest Windows build, hypervisor, virtual storage cache settings, and outcome
 for each forced power-off separately.
+
+## Results
+
+On 29 December 2026, all seven cases passed at commit `7d3fb36`. The host
+built the debug library test executable with `cargo test --locked --offline
+--lib --no-run`. The guest ran the executable with the test name and flags
+above and the x64 MSVC runtime beside it. Each case used a fresh local
+directory on the same persistent guest disk.
+
+All runs used Windows 11 x64 build 26100.1742, VirtualBox 7.2.24 r175303,
+an 80 GiB normal VDI on Intel AHCI SATA port 0 and host I/O caching disabled.
+Guest cache settings were left unchanged. For each row, the host forced
+the guest off after `READY`, restarted it and ran the verify phase.
+
+| Boundary | Result | Reads after reboot (byte offsets) |
+| --- | --- | --- |
+| `initialize-output` | Pass | 0, 512, 1024 |
+| `initialize-complete` | Pass | 0, 512, 1024 |
+| `read-armed` | Pass | 1024, then 512 on explicit retry |
+| `payload-partial` | Pass | 1024, then 512 on explicit retry |
+| `payload-flushed` | Pass | 1024, then 512 on explicit retry |
+| `commit-torn` | Pass | 1024, then 512 on explicit retry |
+| `commit-complete` | Pass | 1024 only |
+
+The [fixture](../src/recovery/journal/powercut.rs) verified all 1,536 bytes
+in every case. In the four retry cases it first confirmed that bytes 512
+through 1023 remained missing and suspect. These file-backed tests cover
+guest power loss. Host power loss, physical drive failures and USB or SATA
+disconnects require separate evidence.

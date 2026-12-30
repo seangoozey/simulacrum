@@ -2,7 +2,8 @@
 
 The critical path is recoverable physical-disk imaging. The Windows CLI
 preview now covers image, restore, healthy-disk cloning, and resumable
-cloning. Real-drive and whole-system crash tests remain the release gates.
+cloning. The [Windows VM power-off matrix](windows-powercut.md#results)
+passed on 29 December 2026. Real-drive tests remain open.
 
 | Stage | Deliverable | Evidence before proceeding |
 | --- | --- | --- |
@@ -22,15 +23,13 @@ verification. These tests cover Windows integration and simulated failures.
 
 Next bench checks, in order:
 
-1. Run the [power-off test matrix](windows-powercut.md) in a disposable Windows
-   VM and record the storage cache configuration and results.
-2. Verify active reads, removal, reconnect, and resume on a disposable drive
+1. Verify active reads, removal, reconnect, and resume on a disposable drive
    using the intended USB and SATA adapters. Include an unstable source and a
    second drive with the same capacity.
-3. Verify restore and clone on specifically authorized disposable drives.
+2. Verify restore and clone on specifically authorized disposable drives.
    Include 512-byte and 4 KiB logical sectors, both GPT and MBR, and boot the
    restored disk with the original disconnected.
-4. Use those results to tune timeouts, retry budgets, and checkpoint size.
+3. Use those results to tune timeouts, retry budgets, and checkpoint size.
    Measure throughput on a healthy drive and useful recovery on damaged regions.
 
 The desktop preview covers resumable recovery, read-only device inventory,
