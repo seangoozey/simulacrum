@@ -1,5 +1,7 @@
 //! Read-only inventory using Configuration Manager and storage metadata.
 
+mod identify;
+pub use identify::identify_disk;
 mod location;
 mod notifications;
 mod source;
@@ -49,6 +51,8 @@ pub struct Disk {
     pub bus_type: u32,
     pub model: Option<String>,
     pub fingerprint: Option<[u8; 32]>,
+    // Used only to compare descriptor and controller evidence. Never a job key.
+    serial_digest: Option<[u8; 32]>,
 }
 
 #[derive(Debug)]
@@ -288,14 +292,9 @@ fn parse_descriptor(
     };
     let vendor = string_at(offset_of!(STORAGE_DEVICE_DESCRIPTOR, VendorIdOffset));
     let model = string_at(offset_of!(STORAGE_DEVICE_DESCRIPTOR, ProductIdOffset));
-    let serial = string_at(offset_of!(STORAGE_DEVICE_DESCRIPTOR, SerialNumberOffset));
-    let fingerprint = model.zip(serial).and_then(|(model, serial)| {
-        if !serial
-            .iter()
-            .any(|byte| byte.is_ascii_alphanumeric() && *byte != b'0')
-        {
-            return None;
-        }
+    let serial = string_at(offset_of!(STORAGE_DEVICE_DESCRIPTOR, SerialNumberOffset))
+        .filter(|s| s.iter().any(|b| b.is_ascii_alphanumeric() && *b != b'0'));
+    let fingerprint = model.zip(serial).map(|(model, serial)| {
         let mut hash = Sha256::new();
         hash.update(b"Simulacrum Windows storage descriptor v1");
         hash.update(bus_type.to_le_bytes());
@@ -305,7 +304,7 @@ fn parse_descriptor(
             hash.update((field.len() as u32).to_le_bytes());
             hash.update(field);
         }
-        Some(hash.finalize().into())
+        hash.finalize().into()
     });
     Ok(Disk {
         number,
@@ -313,6 +312,7 @@ fn parse_descriptor(
         sector_bytes,
         bus_type,
         model: model.map(|value| String::from_utf8_lossy(value).into_owned()),
+        serial_digest: serial.map(|s| Sha256::digest(s).into()),
         fingerprint,
     })
 }

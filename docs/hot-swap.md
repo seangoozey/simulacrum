@@ -20,6 +20,9 @@ physical hot-swap readiness.
    `simulacrum disks --identity` with the physical label and Devices details.
    Stop on missing, duplicate or inconsistent identities. If the bridge
    presents the same identity for both drives, reject that setup for resume.
+   For supported bridges compare the [controller evidence](controller-identity.md)
+   before and after a change. Stop on a missing or conflicting descriptor.
+   The physical reconnect gate remains open even if two stationary probes agree.
 
 ## Exercise removal
 

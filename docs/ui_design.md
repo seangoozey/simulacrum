@@ -74,6 +74,7 @@ The desktop overall elapsed limit is off by default, with a per-job override. Th
 | E06 · Portable launch and CLI help | CLI has help, version, usage errors and command-specific argument errors. Keep it discoverable in the quickstart. The desktop smoke-test launch is an engineering hook and has no operator-facing screen. |
 | E07 · CLI device watch and result contracts | Device watch prints arrival/removal and inventory changes; identity output names ambiguous or unavailable devices. CLI jobs distinguish success, incomplete, usage errors and failures through exit status. Desktop translations should retain those distinctions, including successful verification of partial coverage. |
 | E08 · Physical operation eligibility | Physical source needs to be offline or read-only; an exact-copy target stays offline and writable. CLI requires verified fingerprints, explicit overwrite authorization and compatible geometry. UI needs per-device rejection reasons and a clear no-write preflight, with a separate interrupted-target outcome when writes already began. |
+| E09 · Controller diagnostics | CLI preview only. [identify-disk](controller-identity.md) compares Windows and controller serials and shows a local comparison tag. No automatic passthrough on Refresh. D01/D02 still use descriptor fingerprints. Before desktop integration review explicit probing, permission denial, mismatch and timeout states in Canva at both supported sizes. |
 
 ## WIP and planned physical workflows
 

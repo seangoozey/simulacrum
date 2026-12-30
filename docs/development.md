@@ -135,6 +135,10 @@ advisory, and duplicate or missing identifying metadata is flagged. An
 incomplete metadata scan returns exit code 3 and prints the devices it could
 query.
 
+For missing or suspect USB serials, see the opt-in
+[controller identity diagnostic](controller-identity.md). Its comparison tag
+cannot be used as the fingerprint in a recovery, clone or restore command.
+
 The watcher uses Windows Plug and Play notifications for arrival and removal.
 Windows CI attaches and detaches a read-only VHDX to exercise these
 notifications. An event queue overflow signals that the inventory needs to

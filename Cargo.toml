@@ -26,6 +26,8 @@ eframe = { version = "0.38.0", optional = true, default-features = false, featur
 rfd = { version = "0.18.0", optional = true, default-features = false }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_Storage_IscsiDisc",
     "Win32_Foundation",
     "Win32_Storage_FileSystem",
     "Win32_System_IO",
