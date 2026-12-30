@@ -255,6 +255,80 @@ fn refinement_spends_its_budget_across_one_long_gap() {
 }
 
 #[test]
+fn removal_during_read_rejects_replacement_and_isolates_late_completion() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    struct Lost {
+        removed: Arc<AtomicBool>,
+        release: mpsc::Receiver<()>,
+        finished: mpsc::Sender<()>,
+        disk: Disk,
+    }
+    impl Source for Lost {
+        fn removal_signal(&self) -> Option<Arc<AtomicBool>> {
+            Some(self.removed.clone())
+        }
+        fn read(&mut self, offset: u64, buffer: &mut [u8]) -> Result<(), ReadFailure> {
+            if offset == 0 {
+                return self.disk.read(offset, buffer);
+            }
+            assert_eq!(offset, 2048);
+            self.removed.store(true, Ordering::Release);
+            self.release.recv_timeout(Duration::from_secs(30)).unwrap();
+            buffer.fill(0xa5);
+            self.finished.send(()).unwrap();
+            Ok(())
+        }
+    }
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("job");
+    let (release, wait) = mpsc::channel();
+    let (finished, done) = mpsc::channel();
+    let lost = Lost {
+        removed: Arc::new(AtomicBool::new(false)),
+        release: wait,
+        finished,
+        disk: Disk::new(12),
+    };
+    let mut stale = MonitoredSource::new(lost, Duration::from_secs(5)).unwrap();
+    let mut job = FileJob::open(&path, 6144, [1; 32]).unwrap();
+    let report = recover(&mut job, &mut stale, limits()).unwrap();
+    assert_eq!(report.stop, Stop::Unavailable(io::ErrorKind::NotConnected));
+    assert_eq!(report.recovered_bytes, 2048);
+    drop(job);
+    assert!(FileJob::open(&path, 6144, [2; 32]).is_err());
+    let mut job = FileJob::open(&path, 6144, [1; 32]).unwrap();
+    let mut returned = Disk::new(12);
+    let report = recover(&mut job, &mut returned, limits()).unwrap();
+    assert_eq!(report.stop, Stop::Incomplete);
+    assert_eq!(
+        report.suspect,
+        [Range {
+            offset: 2048,
+            len: 2048
+        }]
+    );
+    assert_eq!(returned.attempts.len(), 1);
+    assert_eq!(returned.attempts[0], 4096..6144);
+    job.retry_interrupted().unwrap();
+    assert_eq!(
+        recover(&mut job, &mut returned, limits()).unwrap().stop,
+        Stop::Complete
+    );
+    assert_eq!(returned.attempts, [4096..6144, 2048..4096]);
+    release.send(()).unwrap();
+    done.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(stale.read(0, &mut [0; 512]).is_err());
+    drop(job);
+    assert_eq!(
+        fs::read(path.join("recovered.raw")).unwrap(),
+        returned.bytes
+    );
+}
+
+#[test]
 fn timed_out_reader_cannot_publish_late_data() {
     struct Blocked(mpsc::Receiver<()>);
     impl Source for Blocked {

@@ -168,8 +168,8 @@ the current disk number, the original fingerprint, and the same job directory.
 Use `recover-disk-retry` only when you want to retry a range that was in flight
 during an interruption. The tool leaves output as a raw working file with
 the associated journal. The Windows CI fixture is a disposable virtual disk.
-Bench testing on failing drives, hardware disconnects during reads, and
-whole-system reboot testing are still outstanding.
+The [guest power-off matrix](windows-powercut.md#results) passed. Use the
+[hot-swap procedure](hot-swap.md) for the remaining physical source checks.
 
 ## Inspect and export a recovery job
 

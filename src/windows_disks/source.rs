@@ -180,25 +180,85 @@ mod tests {
     #[test]
     #[ignore = "requires a mounted read-only VHDX fixture on an isolated test host"]
     fn mounted_source_observes_removal() {
-        use std::{sync::atomic::Ordering, thread, time::Instant};
+        use crate::recovery::{FileJob, Limits, Range, Stop, recover, recover_with_progress};
+        use std::{ops::ControlFlow, path::PathBuf, sync::atomic::Ordering, thread, time::Instant};
+        const BLOCK: u64 = 1024 * 1024;
+        let fixture = include_bytes!("../../tests/fixtures/bench-fat12.raw");
         let number = std::env::var("SIMULACRUM_TEST_VHDX_NUMBER")
             .unwrap()
             .parse::<u32>()
             .unwrap();
-        let source = WindowsDiskSource::open_read_only(number).unwrap();
-        assert_eq!(source.disk().bytes, 3 * 1024 * 1024);
-        source.check_offline_or_read_only().unwrap();
+        let open_fixture = |number| {
+            let source = WindowsDiskSource::open_read_only(number).unwrap();
+            assert_eq!(source.disk().bytes, 3 * BLOCK);
+            assert_eq!(source.disk().sector_bytes, 512);
+            source.check_offline_or_read_only().unwrap();
+            source
+        };
+        let source = open_fixture(number);
+        let fingerprint = source.disk().fingerprint;
+        // Only this isolated fixture may rely on the harness remounting the
+        // same image when the virtual adapter supplies no serial number.
+        let id = fingerprint.unwrap_or([0; 32]);
         let signal = source.removal_signal().unwrap();
-        let ready = std::env::var_os("SIMULACRUM_TEST_REMOVAL_READY").unwrap();
-        std::fs::write(ready, b"ready").unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while Instant::now() < deadline {
-            if signal.load(Ordering::Acquire) {
-                return;
+        let ready = PathBuf::from(std::env::var_os("SIMULACRUM_TEST_REMOVAL_READY").unwrap());
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("job");
+        let limits = Limits {
+            block_bytes: BLOCK,
+            ..Limits::default()
+        };
+        let mut job = FileJob::open(&path, 3 * BLOCK, id).unwrap();
+        let mut reader = MonitoredSource::new(source, Duration::from_secs(5)).unwrap();
+        let stopped = recover_with_progress(&mut job, &mut reader, limits, |progress| {
+            if progress.next_offset == BLOCK {
+                std::fs::write(&ready, b"ready").unwrap();
+                let deadline = Instant::now() + Duration::from_secs(20);
+                while !signal.load(Ordering::Acquire) {
+                    assert!(Instant::now() < deadline, "no removal notification");
+                    thread::sleep(Duration::from_millis(25));
+                }
             }
+            ControlFlow::Continue(())
+        })
+        .unwrap();
+        assert_eq!(stopped.stop, Stop::Unavailable(io::ErrorKind::NotConnected));
+        assert_eq!(stopped.recovered_bytes, BLOCK);
+        drop(reader);
+        drop(job);
+
+        let returned = ready.with_extension("returned");
+        let deadline = Instant::now() + Duration::from_secs(45);
+        while !returned.exists() {
+            assert!(Instant::now() < deadline, "fixture was not remounted");
             thread::sleep(Duration::from_millis(25));
         }
-        panic!("no removal event for the opened VHDX handle");
+        let current = std::fs::read_to_string(returned)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let source = open_fixture(current);
+        assert_eq!(source.disk().fingerprint, fingerprint);
+        let mut reader = MonitoredSource::new(source, Duration::from_secs(5)).unwrap();
+        let mut job = FileJob::open(&path, 3 * BLOCK, id).unwrap();
+        let resumed = recover(&mut job, &mut reader, limits).unwrap();
+        assert_eq!(resumed.stop, Stop::Incomplete);
+        assert_eq!(resumed.recovered_bytes, 2 * BLOCK);
+        assert_eq!(
+            resumed.suspect,
+            [Range {
+                offset: BLOCK,
+                len: BLOCK
+            }]
+        );
+        job.retry_interrupted().unwrap();
+        assert_eq!(
+            recover(&mut job, &mut reader, limits).unwrap().stop,
+            Stop::Complete
+        );
+        drop(job);
+        assert!(std::fs::read(path.join("recovered.raw")).unwrap() == fixture.as_slice());
     }
 
     #[test]

@@ -7,6 +7,8 @@ if ((Get-DiskImage -ImagePath $image).Attached) {
 }
 
 $ready = Join-Path $env:RUNNER_TEMP "simulacrum-removal-$([guid]::NewGuid())"
+$returned = "$ready.returned"
+$pending = "$ready.pending"
 $stdout = New-TemporaryFile
 $stderr = New-TemporaryFile
 $worker = $null
@@ -32,12 +34,20 @@ try {
     }
     Dismount-DiskImage -ImagePath $image
     $attached = $false
-    if (!$worker.WaitForExit(15000) -or $worker.ExitCode -ne 0) {
-        throw "The open handle did not observe removal. $(Get-Content -LiteralPath $stdout, $stderr | Out-String)"
+    $mounted = Mount-DiskImage -ImagePath $image -Access ReadOnly -PassThru
+    $attached = $true
+    $current = $mounted | Get-Disk
+    if (@($current).Count -ne 1 -or $current.Size -ne 3MB -or !$current.IsReadOnly) {
+        throw 'The remounted image is not a single read-only 3 MiB disk.'
     }
-    Write-Output 'The opened Windows disk handle observed removal.'
+    [IO.File]::WriteAllText($pending, [string]$current.Number)
+    [IO.File]::Move($pending, $returned)
+    if (!$worker.WaitForExit(30000) -or $worker.ExitCode -ne 0) {
+        throw "Removal or resume failed. $(Get-Content -LiteralPath $stdout, $stderr | Out-String)"
+    }
+    Write-Output "Verified removal, resume and retry from disk $($disk.Number) to $($current.Number)."
 } finally {
     if ($worker -and !$worker.HasExited) { $worker.Kill($true); $worker.WaitForExit() }
     if ($attached) { Dismount-DiskImage -ImagePath $image }
-    Remove-Item -LiteralPath $ready, $stdout, $stderr -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $ready, $pending, $returned, $stdout, $stderr -ErrorAction SilentlyContinue
 }
