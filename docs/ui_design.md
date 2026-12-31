@@ -80,9 +80,10 @@ USB NVMe preview review, 30 December 2026. Checked the running Devices page
 at 1381 × 864 and 780 × 550, cancellation, compact recovery selection,
 administrator denial and return to standard inventory. Elevated success and
 wrong-source rejection were checked via CLI. Elevated desktop selection,
-timeout and live removal still need visual checks. Canva page 4 changes are
-drafted pending preview approval. The permission and timeout banners use the
-existing incomplete-scan treatment.
+timeout and live removal still need visual checks. Canva page 4 was approved,
+saved and verified on 30 December 2026. It shows Check USB NVMe, NVMe verified,
+Check required and the prefixed source identity. The permission and timeout
+banners use the existing incomplete-scan treatment.
 
 ## WIP and planned physical workflows
 
