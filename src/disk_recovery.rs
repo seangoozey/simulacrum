@@ -4,16 +4,12 @@ use simulacrum::{
     operations::{RecoveryOptions, SourceIdentity, recover_windows_disk},
     recovery::{Limits, MonitoredSource, Stop, TargetJob},
     transfer::{Geometry, MonitoredTarget, copy_direct},
-    windows_disks::{RecoveryLocation, WindowsDiskSource, WindowsDiskTarget, inventory},
+    windows_disks::{RecoveryLocation, WindowsDiskSource, WindowsDiskTarget, discover},
 };
 use std::{ffi::OsString, io, path::Path, process::ExitCode, time::Duration};
 
 pub fn print_inventory(show_id: bool, usb: bool) -> io::Result<bool> {
-    let inventory = if usb {
-        simulacrum::windows_disks::usb_nvme_inventory()?
-    } else {
-        inventory()?
-    };
+    let inventory = discover(usb)?;
     for disk in inventory.disks {
         let model = disk.model.as_deref().unwrap_or("unknown model");
         let identity = match disk.fingerprint {

@@ -4,7 +4,7 @@ use simulacrum::{
     archive::Archive,
     operations::{RecoveryOptions, SourceIdentity, recover_raw_file, recover_windows_disk},
     recovery::{FileJob, Progress, Range, Report},
-    windows_disks::{DiskEvents, Inventory, inventory, usb_nvme_inventory},
+    windows_disks::{DiskEvents, Inventory, discover},
 };
 use std::{
     io::{self, BufWriter, Write},
@@ -371,11 +371,7 @@ pub(super) fn scan(
     thread::Builder::new()
         .name("desktop-device-inventory".into())
         .spawn(move || {
-            let _ = send.send(if usb {
-                usb_nvme_inventory()
-            } else {
-                inventory()
-            });
+            let _ = send.send(discover(usb));
             context.request_repaint();
         })?;
     Ok(receive)

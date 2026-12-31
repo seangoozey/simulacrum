@@ -6,6 +6,9 @@ mod desktop;
 
 #[cfg(windows)]
 fn main() -> eframe::Result<()> {
+    if simulacrum::windows_disks::discovery_worker() {
+        return Ok(());
+    }
     desktop::run()
 }
 

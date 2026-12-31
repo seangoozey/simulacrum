@@ -135,6 +135,18 @@ advisory, and duplicate or missing identifying metadata is flagged. An
 incomplete metadata scan returns exit code 3 and prints the devices it could
 query.
 
+The CLI `disks` command and desktop Devices scans run in a separate copy of
+the executable. Ordinary probes share four seconds. The parent allows seven
+seconds after launch for a complete response, or 23 seconds for the explicit
+20-second USB NVMe check. It reads one framed response without waiting for
+process exit. A missing or truncated response fails the scan. Partial results
+retain their errors and cannot enable desktop selection.
+
+Windows may keep a terminated worker alive while a driver finishes I/O.
+The desktop refuses another scan until that worker exits. This limit applies
+within one process. It does not cancel kernel I/O on demand or isolate the
+independent checks used to open a source, target or job location.
+
 For Realtek 0BDA:9210 and JMicron 152D:0562, ordinary inventory withholds
 bridge fingerprints. When **all** such enclosures contain NVMe media, use
 [Check USB NVMe](controller-identity.md#usb-nvme-recovery-preview) or elevated

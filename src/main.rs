@@ -64,6 +64,10 @@ fn watch_disks(seconds: u64) -> io::Result<()> {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    if simulacrum::windows_disks::discovery_worker() {
+        return ExitCode::SUCCESS;
+    }
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.len() == 1 && matches!(args[0].to_str(), Some("--version" | "-V")) {
         println!("Simulacrum {}", env!("CARGO_PKG_VERSION"));

@@ -1,6 +1,8 @@
 //! Read-only inventory using Configuration Manager and storage metadata.
 
+mod discovery;
 mod identify;
+pub use discovery::{discover, discovery_worker};
 pub use identify::{identify_disk, usb_nvme_inventory};
 mod location;
 mod notifications;
@@ -43,7 +45,7 @@ use windows_sys::Win32::{
     },
 };
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Disk {
     pub number: u32,
     pub bytes: u64,
@@ -54,6 +56,7 @@ pub struct Disk {
     /// On these bridges descriptor evidence is never usable by itself.
     pub needs_usb_nvme: bool,
     // Used only to compare descriptor and controller evidence. Never a job key.
+    #[serde(skip)]
     serial_digest: Option<[u8; 32]>,
 }
 
