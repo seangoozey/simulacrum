@@ -143,9 +143,29 @@ process exit. A missing or truncated response fails the scan. Partial results
 retain their errors and cannot enable desktop selection.
 
 Windows may keep a terminated worker alive while a driver finishes I/O.
-The desktop refuses another scan until that worker exits. This limit applies
-within one process. It does not cancel kernel I/O on demand or isolate the
-independent checks used to open a source, target or job location.
+The next scan allows up to 250 ms for that worker to exit, then refuses to
+start if it remains pending. This limit applies within one process.
+
+### Checks before opening or resuming a physical job
+
+The CLI and desktop request fresh isolated inventories for source, target,
+job location and archive backing checks. Any missing metadata blocks the
+operation, even if the selected disk appears in the partial list. USB NVMe
+recovery first checks ordinary metadata without sending controller commands.
+It still checks controller and namespace identity and retains the verified
+source handle. A successful inventory alone never authorizes a disk.
+
+Job directory resolution, validation of each opened output file and archive
+backing checks each have a 15-second deadline. These checks use the original
+handles or duplicates of them. On timeout, the app requests cancellation,
+discards late results and refuses overlapping storage checks until the
+previous check returns. Retry after the device responds or is safely removed.
+
+Only inventory runs in a separate process. Handle checks and USB controller
+queries still run on worker threads. A driver ignoring cancellation can
+delay process exit. These deadlines do not cover file creation, journal
+replay, data verification or output writes. Library callers outside the two
+executables use in-process inventory unless they dispatch the worker protocol.
 
 For Realtek 0BDA:9210 and JMicron 152D:0562, ordinary inventory withholds
 bridge fingerprints. When **all** such enclosures contain NVMe media, use

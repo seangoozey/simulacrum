@@ -1,4 +1,5 @@
-use super::{control, invalid, inventory, u32_at};
+use super::{control, discovery::operation_inventory, invalid, u32_at};
+use crate::deadline::Worker;
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
@@ -6,6 +7,8 @@ use std::{
     mem::{offset_of, size_of},
     os::windows::{ffi::OsStringExt, fs::OpenOptionsExt, io::AsRawHandle},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
 };
 use windows_sys::Win32::{
     Storage::FileSystem::{
@@ -17,13 +20,35 @@ use windows_sys::Win32::{
     System::Ioctl::{DISK_EXTENT, VOLUME_DISK_EXTENTS},
 };
 
+const STORAGE_TIMEOUT: Duration = Duration::from_secs(15);
+static STORAGE_CHECK: Mutex<()> = Mutex::new(());
+
+// Only read-only checks belong here. A driver can finish after cancellation.
+// Hold the guard inside the worker until the actual check has returned.
+fn bounded<T: Send + 'static, F: FnOnce() -> io::Result<T> + Send + 'static>(
+    gate: &'static Mutex<()>,
+    timeout: Duration,
+    check: F,
+) -> io::Result<T> {
+    Worker::new("storage validation", timeout, move |request: F| {
+        let _guard = gate.try_lock().map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "Another storage check is still pending",
+            )
+        })?;
+        request()
+    })?
+    .call(check)?
+}
+
 /// A job path on a directly attached, independently resolved destination.
 /// Keep the directory handle alive while creating or opening the job.
 pub struct RecoveryLocation {
-    directory: File,
+    directory: Arc<File>,
     job: PathBuf,
     volume: Vec<u16>,
-    volume_file: File,
+    volume_file: Arc<File>,
     destination: u32,
 }
 
@@ -33,6 +58,14 @@ impl RecoveryLocation {
     }
 
     pub fn check_excluding(job: &Path, excluded: &[u32]) -> io::Result<Self> {
+        let job = job.to_owned();
+        let excluded = excluded.to_owned();
+        bounded(&STORAGE_CHECK, STORAGE_TIMEOUT, move || {
+            Self::resolve(&job, &excluded)
+        })
+    }
+
+    fn resolve(job: &Path, excluded: &[u32]) -> io::Result<Self> {
         // Resolve ordinary relative paths before inspecting the final component.
         let job = std::path::absolute(job)?;
         let (anchor, child) = match fs::symlink_metadata(&job) {
@@ -73,7 +106,7 @@ impl RecoveryLocation {
             }
             return Err(invalid("recovery job is on the source disk"));
         }
-        let inventory = inventory()?;
+        let inventory = operation_inventory()?;
         let mut matching = inventory
             .disks
             .iter()
@@ -91,10 +124,10 @@ impl RecoveryLocation {
             job.push(child);
         }
         Ok(Self {
-            directory,
+            directory: Arc::new(directory),
             job,
             volume,
-            volume_file,
+            volume_file: Arc::new(volume_file),
             destination,
         })
     }
@@ -104,27 +137,35 @@ impl RecoveryLocation {
     }
 
     pub fn check_opened_file(&self, file: &File) -> io::Result<()> {
-        let metadata = file.metadata()?;
-        if !metadata.is_file() || is_reparse(&metadata) {
-            return Err(invalid("recovery output must be a regular file"));
-        }
-        let mut details = BY_HANDLE_FILE_INFORMATION::default();
-        // SAFETY: the file handle and writable details structure stay live.
-        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut details) } == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if details.nNumberOfLinks != 1 {
-            return Err(invalid("recovery job files must not have other hard links"));
-        }
-        let expected = guid_path(&self.directory)?;
-        let path = guid_path(file)?;
-        if volume_prefix(&expected)? != self.volume
-            || volume_prefix(&path)? != self.volume
-            || single_extent_disk(&self.volume_file)? != self.destination
-        {
-            return Err(invalid("recovery output volume changed"));
-        }
-        Ok(())
+        // Duplicate the live handle, never reopen a potentially replaced path.
+        let file = file.try_clone()?;
+        let directory = self.directory.clone();
+        let volume_file = self.volume_file.clone();
+        let volume = self.volume.clone();
+        let destination = self.destination;
+        bounded(&STORAGE_CHECK, STORAGE_TIMEOUT, move || {
+            let metadata = file.metadata()?;
+            if !metadata.is_file() || is_reparse(&metadata) {
+                return Err(invalid("recovery output must be a regular file"));
+            }
+            let mut details = BY_HANDLE_FILE_INFORMATION::default();
+            // SAFETY: the file handle and writable details structure stay live.
+            if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut details) } == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if details.nNumberOfLinks != 1 {
+                return Err(invalid("recovery job files must not have other hard links"));
+            }
+            let expected = guid_path(&directory)?;
+            let path = guid_path(&file)?;
+            if volume_prefix(&expected)? != volume
+                || volume_prefix(&path)? != volume
+                || single_extent_disk(&volume_file)? != destination
+            {
+                return Err(invalid("recovery output volume changed"));
+            }
+            Ok(())
+        })
     }
 }
 
@@ -135,13 +176,20 @@ pub(crate) fn is_reparse(metadata: &fs::Metadata) -> bool {
 }
 
 pub(crate) fn backing_disk(file: &File) -> io::Result<u32> {
+    let file = file.try_clone()?;
+    bounded(&STORAGE_CHECK, STORAGE_TIMEOUT, move || {
+        resolve_backing_disk(&file)
+    })
+}
+
+fn resolve_backing_disk(file: &File) -> io::Result<u32> {
     let path = guid_path(file)?;
     let volume = OpenOptions::new()
         .access_mode(0)
         .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
         .open(OsString::from_wide(volume_prefix(&path)?))?;
     let number = single_extent_disk(&volume)?;
-    let current = inventory()?;
+    let current = operation_inventory()?;
     let mut matches = current.disks.iter().filter(|disk| disk.number == number);
     let Some(disk) = matches.next() else {
         return Err(invalid("archive backing disk could not be resolved"));
@@ -228,6 +276,35 @@ fn direct_bus(bus: u32) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stalled_storage_check_cannot_publish_or_overlap_a_retry() {
+        use std::{sync::mpsc, thread, time::Instant};
+        static GATE: Mutex<()> = Mutex::new(());
+        let (started, ready) = mpsc::channel();
+        let (release, blocked) = mpsc::channel();
+        let first = thread::spawn(move || {
+            bounded(&GATE, Duration::from_millis(500), move || {
+                started.send(()).unwrap();
+                blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+                Ok(17)
+            })
+        });
+        ready.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(
+            first.join().unwrap().unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        let retry = || bounded(&GATE, Duration::from_secs(2), || Ok(42));
+        assert_eq!(retry().unwrap_err().kind(), io::ErrorKind::WouldBlock);
+        release.send(()).unwrap();
+        let start = Instant::now();
+        while GATE.try_lock().is_err() {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(retry().unwrap(), 42);
+    }
 
     #[test]
     fn refuses_multi_extent_and_truncated_storage_responses() {

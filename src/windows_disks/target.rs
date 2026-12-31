@@ -1,4 +1,7 @@
-use super::{invalid, inventory, notifications::DiskRemoval, probe, source::disk_attributes};
+use super::{
+    discovery::operation_inventory, invalid, notifications::DiskRemoval, probe,
+    source::disk_attributes,
+};
 use crate::{
     deadline::Worker,
     transfer::{Geometry, RestoreTarget},
@@ -58,7 +61,7 @@ impl WindowsDiskTarget {
         fingerprint: [u8; 32],
         geometry: Geometry,
     ) -> io::Result<Self> {
-        let current = inventory()?;
+        let current = operation_inventory()?;
         if !current.unavailable.is_empty()
             || current
                 .disks
@@ -258,7 +261,7 @@ mod tests {
     fn fixture_target(number: u32, geometry: Geometry, protected: &[u32]) -> WindowsDiskTarget {
         use windows_sys::Win32::Storage::FileSystem::{BusTypeFileBackedVirtual, BusTypeVirtual};
         assert!(!protected.contains(&number));
-        let devices = inventory().unwrap();
+        let devices = crate::windows_disks::inventory().unwrap();
         let disk = devices
             .disks
             .iter()

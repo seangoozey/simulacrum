@@ -1,13 +1,17 @@
-//! Display scans only. Operations still revalidate identity on their own handles.
+//! Isolated discovery. Operations still revalidate identity on their own handles.
 use super::{Disk, Inventory, inventory, usb_nvme_inventory};
 use std::{
     env,
     io::{self, BufRead, BufReader, Read, Write},
     os::windows::process::CommandExt,
     process::{Child, Command, Stdio},
-    sync::{Mutex, mpsc},
+    sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 use windows_sys::Win32::System::Threading::CREATE_NO_WINDOW;
 
@@ -50,8 +54,34 @@ impl Reply {
     }
 }
 
+// Only binaries that dispatch the worker protocol may re-execute themselves.
+// Library consumers and Rust test harnesses do not implement this protocol.
+static DISPATCHED: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn operation_inventory() -> io::Result<Inventory> {
+    let current = if DISPATCHED.load(Ordering::Acquire) {
+        discover(false)?
+    } else {
+        inventory()?
+    };
+    require_complete(current)
+}
+
+fn require_complete(current: Inventory) -> io::Result<Inventory> {
+    if let Some(error) = current.unavailable.first() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "Cannot verify disk identity with incomplete inventory ({error}). Refresh disks and retry."
+            ),
+        ));
+    }
+    Ok(current)
+}
+
 /// Dispatch before desktop initialization. Only the explicit USB mode uses passthrough.
 pub fn discovery_worker() -> bool {
+    DISPATCHED.store(true, Ordering::Release);
     let mut args = env::args_os().skip(1);
     if args.len() != 1 {
         return false;
@@ -99,7 +129,13 @@ fn run(
     pending: &mut Option<Child>,
 ) -> io::Result<Inventory> {
     if let Some(child) = pending {
-        if child.try_wait()?.is_none() {
+        // Consecutive source and destination checks can race normal worker exit.
+        let start = Instant::now();
+        while child.try_wait()?.is_none() {
+            if start.elapsed() < Duration::from_millis(250) {
+                thread::sleep(Duration::from_millis(5));
+                continue;
+            }
             return Err(io::Error::new(
                 io::ErrorKind::WouldBlock,
                 "Previous disk scan is still stopping",
@@ -137,7 +173,7 @@ fn run(
     result
 }
 
-/// Run display discovery in a copy of the calling CLI or desktop executable.
+/// Run a fresh scan in a copy of the calling CLI or desktop executable.
 pub fn discover(usb: bool) -> io::Result<Inventory> {
     static PENDING: Mutex<Option<Child>> = Mutex::new(None);
     let mut pending = PENDING
@@ -153,7 +189,6 @@ pub fn discover(usb: bool) -> io::Result<Inventory> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     fn sleeper(script: &str) -> Command {
         let mut cmd = Command::new("powershell.exe");
@@ -200,6 +235,7 @@ mod tests {
         assert!(result.disks[0].needs_usb_nvme);
         assert!(result.disks[0].serial_digest.is_none());
         assert_eq!(result.unavailable[0].to_string(), "metadata timeout");
+        assert!(require_complete(result).is_err());
         assert!(pending.is_some());
     }
 

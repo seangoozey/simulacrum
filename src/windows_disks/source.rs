@@ -1,4 +1,6 @@
-use super::{Disk, control, invalid, inventory, notifications::DiskRemoval, probe};
+use super::{
+    Disk, control, discovery::operation_inventory, invalid, notifications::DiskRemoval, probe,
+};
 use crate::{
     deadline::Worker,
     recovery::{ReadFailure, Source},
@@ -34,6 +36,13 @@ pub struct WindowsDiskSource {
 
 impl WindowsDiskSource {
     pub fn open_usb_nvme(number: u32, fingerprint: [u8; 32]) -> io::Result<Self> {
+        // Reject stalled companions before any USB pass-through. Only the
+        // subsequent controller and namespace check can authorize this source.
+        let current = operation_inventory()?;
+        let mut matches = current.disks.iter().filter(|disk| disk.number == number);
+        if !matches.next().is_some_and(|disk| disk.needs_usb_nvme) || matches.next().is_some() {
+            return Err(invalid("USB NVMe source missing or ambiguous"));
+        }
         super::identify::open_usb_nvme(number, fingerprint)
     }
 
@@ -63,7 +72,7 @@ impl WindowsDiskSource {
     }
 
     fn open_from_inventory(number: u32, fingerprint: [u8; 32]) -> io::Result<Self> {
-        let current = inventory()?;
+        let current = operation_inventory()?;
         if !current.unavailable.is_empty()
             || current
                 .disks
