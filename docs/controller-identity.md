@@ -133,9 +133,37 @@ The first committed 7,340,032 bytes. The next began reading at offset
 `job-status` verified those blocks and reported one remaining gap of
 512,095,510,528 bytes. The other USB drive stayed mounted throughout.
 
-This was a partial recovery. The test did not exercise active removal,
-full key stability across bridge changes, renumbering, complete source
-comparison, failing media or native SATA.
+This was a partial recovery. It did not exercise active removal.
+
+## Live USB interruption, 30 December 2026
+
+Build `da7a9e3` matched the original Samsung key on Disk 4 after the
+earlier job on Disk 3. The SK hynix occupied Disk 3 at startup. With the
+Samsung offline in Windows, the CLI continued the same job on independent
+NTFS storage. The operator disconnected the JMicron USB cable while
+recovery was active. The watcher reported removal.
+
+| Check | Observed result |
+| --- | --- |
+| Recovery stop | Exit 3, `Unavailable(Uncategorized)`, 936 MiB committed |
+| Independent job verification | 936 MiB verified, 1 MiB suspect at offset 981467136 |
+| Reconnect | Original key matched on Disk 4 again |
+| Ordinary resume | First read at offset 982515712, immediately after the suspect range |
+| Final verification | 941 MiB committed, 1 MiB still suspect, remaining tail 511122432000 bytes |
+
+The source was returned online. No suspect retry or full-image comparison
+was attempted. The number changed between the earlier job and this test,
+not across this unplug. The exact removal-to-stop latency was not measured.
+
+The wider bench did not recover cleanly. During the interruption the
+other USB disk stopped returning metadata. Inventory reported an incomplete
+scan, but the CLI processes and Windows storage queries remained blocked
+for minutes. Queries returned when the other disk disappeared from inventory.
+The cause is unresolved. A log sharing error stopped the external test
+harness, so a separate process ran the successful resume. The negative
+selection attempt occurred with Disk 3 absent and cannot count as a
+live replacement test. Keep the physical gate open for stalled inventory,
+replacement during resume, cross-bridge key stability, failing media and SATA.
 
 Protocol references include [Windows NVMe queries](https://learn.microsoft.com/en-us/windows/win32/fileio/working-with-nvme-devices),
 [Windows SCSI passthrough](https://learn.microsoft.com/en-us/samples/microsoft/windows-driver-samples/scsi-pass-through-interface-tool),
